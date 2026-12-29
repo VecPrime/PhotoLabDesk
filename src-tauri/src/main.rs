@@ -139,7 +139,7 @@ fn fill_order_folder(photos: &Path, folder: &Path, files: &[Copy_]) -> R<()> {
         // Only remove files this function made, so anything staff added stays.
         for entry in fs::read_dir(folder).map_err(err)?.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("before-") || name.starts_with("after-") {
+            if ["photo-", "before-", "after-"].iter().any(|p| name.starts_with(p)) {
                 fs::remove_file(entry.path()).map_err(err)?;
             }
         }
@@ -223,11 +223,11 @@ mod tests {
         fs::write(photos.join("p2.png"), "two").unwrap();
         fs::write(folder.join("before-9.jpg"), "old").unwrap();
         fs::write(folder.join("artwork.psd"), "mine").unwrap();
-        let files = [Copy_ { name: "p1.jpg".into(), label: "before-1".into() }, Copy_ { name: "p2.png".into(), label: "before-2".into() }];
+        let files = [Copy_ { name: "p1.jpg".into(), label: "photo-1".into() }, Copy_ { name: "p2.png".into(), label: "photo-2".into() }];
         fill_order_folder(&photos, &folder, &files).unwrap();
         let mut names: Vec<_> = fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
-        assert_eq!(names, ["artwork.psd", "before-1.jpg", "before-2.png"]);
+        assert_eq!(names, ["artwork.psd", "photo-1.jpg", "photo-2.png"]);
         fs::remove_dir_all(tmp).unwrap();
     }
 }

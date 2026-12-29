@@ -50,7 +50,7 @@
       <div id="samplebar" class="glass banner" hidden><span>2027-001 to 2027-005 are <b>example orders</b>. Saving your first real 2027 order removes them, so it becomes 2027-001.</span><button type="button" class="btn" id="clearSamples">Remove examples</button></div>
       <div class="glass panel list">
         <div class="tools">
-          <label class="search"><span data-ic="search"></span><input id="q" type="search" placeholder="Search number, name, phone or notes" aria-label="Search orders"></label>
+          <label class="search"><span data-ic="search"></span><input id="q" type="search" placeholder="Search orders, names, phones, branches" aria-label="Search orders"></label>
           <div class="chips" id="filters" role="group" aria-label="Filter by status"></div>
           <div class="spacer"></div>
           <button type="button" class="btn square" id="csv" aria-label="Export CSV" title="Export CSV" data-ic="download"></button>
@@ -72,9 +72,10 @@
     <header><div><h2 id="ftitle">New order</h2><p id="fnum" class="muted"></p></div><button type="button" class="btn square" id="fclose" aria-label="Close" data-ic="x"></button></header>
     <div class="body">
       <h3 data-ic="user">Customer</h3>
-      <div class="grid">
-        <label><span>Customer name</span><select id="who" class="field"></select><input id="name" class="field" maxlength="80" autocomplete="off" placeholder="Type the customer's name" aria-label="Custom customer name" hidden></label>
+      <div class="grid three">
+        <label><span>Customer name</span><input id="name" class="field" maxlength="80" autocomplete="off" placeholder="Person's name"></label>
         <label><span>Telephone</span><input id="phone" class="field" type="tel" inputmode="tel" autocomplete="off" placeholder="(868) 123-4567"></label>
+        <label><span>Branch</span><select id="branch" class="field"></select></label>
       </div>
       <h3 data-ic="wrench">Job</h3>
       <div class="grid three">
@@ -92,7 +93,7 @@
         <label><span>Date given</span><input id="given" class="field" type="date"></label>
       </div>
       <h3 data-ic="image">Photos and artwork</h3>
-      <div class="grid photos"><div id="dz-before"></div><div id="dz-after"></div></div>
+      <div id="dz"></div>
       <h3 data-ic="note">Notes</h3>
       <textarea id="notes" class="field" rows="4" maxlength="5000" placeholder="Restoration details, glossy or matte, framing, customer requests" aria-label="Data and notes"></textarea>
     </div>

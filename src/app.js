@@ -8,13 +8,24 @@ const nice=d=>/^\d{4}-\d\d-\d\d$/.test(d)?new Date(d+"T12:00").toLocaleDateStrin
 const number=(y,s)=>y+"-"+String(s).padStart(3,"0");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
+const BRANCHES=["Horizon - Port of Spain","Horizon - Valpark","Horizon - South","Horizon - Tobago"];
+const MAX_PHOTOS=15;
+/* orders from before 2.1.0: before/after become one list, and a branch typed as the name moves to Branch */
+function upgradeOrder(o){
+  const {before,after,...rest}=o;
+  const list=v=>(Array.isArray(v)?v:[v]).filter(r=>typeof r==="string"&&r);
+  let name=String(o.name||""),branch=String(o.branch||"");
+  const old=name==="Horizon - POS"?BRANCHES[0]:name;
+  if(!branch&&BRANCHES.includes(old)){branch=old;name=""}
+  return{...rest,name,branch,photos:o.photos?list(o.photos):[...list(before),...list(after)]};
+}
 const SAMPLES=[
  [1,"Alicia Mohammed","(555) 201-4417","Photo Restoration","5×7",45,"2027-01-04","2027-01-11",3,"Wedding portrait. Repair creases and lower-left tear. Matte finish."],
  [2,"Kevin Charles","(555) 348-9021","Photo Printing","4×6",18,"2027-01-05","",2,"30 holiday prints, glossy."],
  [3,"Priya Ramdeen","(555) 672-1180","Print + Restoration","8×10",85,"2027-01-08","",1,"Grandfather's service photo. Remove water stains. Customer wants it framed, black frame."],
  [4,"Marcus Joseph","(555) 915-3306","Photo Restoration","11×14",120,"2027-01-12","",1,"Heavy fading. Restore tones, keep a natural sepia look."],
  [5,"Natalie Baptiste","(555) 430-7754","Print + Restoration","16×20",160,"2027-01-15","",0,"Family group. Lustre paper. Call before printing."]
-].map(([seq,name,phone,service,size,cost,received,given,status,notes])=>({year:2027,seq,name,phone,service,size,cw:"",ch:"",cost,received,given,status,notes,before:"sample:"+seq+":b",after:status?"sample:"+seq+":a":"",sample:true}));
+].map(([seq,name,phone,service,size,cost,received,given,status,notes])=>({year:2027,seq,name,phone,service,size,cw:"",ch:"",cost,received,given,status,notes,branch:BRANCHES[(seq-1)%4],photos:status?["sample:"+seq+":b","sample:"+seq+":a"]:["sample:"+seq+":b"],sample:true}));
 
 /* Drawn example photos, so samples take no storage */
 const art={};
@@ -76,15 +87,13 @@ async function diskStore(){
 }
 
 /* ---------- state and rendering ---------- */
-const state={orders:[],cur:"TT$",ready:false,sort:"num",dir:1,filter:"",view:"slider"};
+const state={orders:[],cur:"TT$",ready:false,sort:"num",dir:1,filter:""};
 let store;
 const money=n=>state.cur+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const sizeText=o=>o.size==="Custom"?`${o.cw}×${o.ch} (custom)`:o.size;
 const pill=s=>`<span class="pill s${+s||0}">${STATUS[+s||0]}</span>`;
 const dial=p=>esc(p.replace(/[^\d+]/g,""));
 const phoneLine=p=>p?`<a href="#" data-call="${dial(p)}" title="Call">${esc(p)}</a><button type="button" class="mini" data-copy="${esc(p)}" aria-label="Copy number" title="Copy number">${icon("copy")}</button>`:"—";
-/* orders saved before 1.3.0 held one photo as a string */
-const list_=v=>(Array.isArray(v)?v:[v]).filter(r=>typeof r==="string"&&r);
 const byNum=(a,b)=>a.year-b.year||a.seq-b.seq;
 /* moves the sliding pill of a segmented control */
 function seg(el,at){
@@ -96,7 +105,7 @@ function seg(el,at){
 function sorted(){
   const q=$("q").value.trim().toLowerCase(),f=state.filter,digits=q.replace(/\D/g,"");
   const key={num:()=>0,name:o=>o.name.toLowerCase()||"\uffff",size:o=>{const [w,h]=o.size==="Custom"?[o.cw,o.ch]:o.size.split("×");return w*h},cost:o=>+o.cost,received:o=>o.received,status:o=>o.status}[state.sort];
-  return state.orders.filter(o=>(f===""||o.status==f)&&(!q||o.id.includes(q)||o.name.toLowerCase().includes(q)||o.phone.toLowerCase().includes(q)||(/^[\d\s()+-]+$/.test(q)&&digits.length>2&&o.phone.replace(/\D/g,"").includes(digits))||o.notes.toLowerCase().includes(q)))
+  return state.orders.filter(o=>(f===""||o.status==f)&&(!q||o.id.includes(q)||o.name.toLowerCase().includes(q)||o.phone.toLowerCase().includes(q)||o.branch.toLowerCase().includes(q)||(/^[\d\s()+-]+$/.test(q)&&digits.length>2&&o.phone.replace(/\D/g,"").includes(digits))||o.notes.toLowerCase().includes(q)))
     .sort((a,b)=>{const x=key(a),y=key(b);return ((x>y)-(x<y)||byNum(a,b))*state.dir});
 }
 
@@ -119,7 +128,10 @@ function renderStats(){
 }
 
 const COLS=[["num","Order"],["","Photos"],["name","Customer"],["size","Job"],["cost","Cost"],["received","Received"],["status","Status"],["",""]];
-const shot_=(refs,label)=>{const u=src(refs[0],true);return u?`<span class="shot" title="${label}"><img src="${esc(u)}" alt="${label}" loading="lazy">${refs.length>1?`<b>+${refs.length-1}</b>`:""}</span>`:`<span class="shot none" title="No ${label.toLowerCase()} photo">${icon("image")}</span>`};
+const stack=refs=>{
+  const pics=refs.slice(0,2).map(r=>`<span class="shot"><img src="${esc(src(r,true))}" alt="" loading="lazy"></span>`).join("");
+  return refs.length?pics+(refs.length>2?`<em>+${refs.length-2}</em>`:""):`<span class="shot none" title="No photos yet">${icon("image")}</span>`;
+};
 let shownIds="";
 function renderList(){
   renderStats();
@@ -129,9 +141,9 @@ function renderList(){
   const list=sorted(),ids=list.map(o=>o.id).join(),animate=ids!==shownIds;shownIds=ids;
   $("rows").innerHTML=list.map((o,i)=>`<div class="order${animate?" rise":""}" style="--n:${Math.min(i,12)+1}" data-id="${esc(o.id)}" tabindex="0" role="link" aria-label="Order ${esc(o.id)}, ${esc(o.name)}">
     <div><span class="no">${esc(o.id)}</span></div>
-    <div class="stack">${shot_(o.before,"Before")}${shot_(o.after,"After")}</div>
+    <div class="stack" title="${o.photos.length} photo${o.photos.length===1?"":"s"}">${stack(o.photos)}</div>
     <div><span class="top">${esc(o.name)||"—"}</span><span class="sub">${phoneLine(o.phone)}</span></div>
-    <div><span class="top">${esc(sizeText(o))}</span><span class="sub">${esc(o.service)}</span></div>
+    <div><span class="top">${esc(sizeText(o))} · ${esc(o.service)}</span><span class="sub">${esc(o.branch)||"No branch"}</span></div>
     <div><span class="top">${esc(money(o.cost))}</span></div>
     <div class="c-date"><span class="top">${nice(o.received)}</span><span class="sub">${o.given?"Given "+nice(o.given):"Not given yet"}</span></div>
     <div>${pill(o.status)}</div>
@@ -147,13 +159,13 @@ function renderDetail(id){
   const o=state.orders.find(a=>a.id===id),el=$("v-detail");
   if(!o){el.innerHTML=`<div class="glass panel empty">${icon("search")}<p>Order ${esc(id)} is not here.</p><button type="button" class="btn" data-go="">Back to orders</button></div>`;el.dataset.sig="";return}
   if(el.dataset.id!==id)shot=0;
-  const count=Math.max(o.before.length,o.after.length,1);shot=Math.min(shot,count-1);
-  const sig=JSON.stringify([o,state.view,state.cur,shot]);if(el.dataset.sig===sig)return;
+  const count=o.photos.length;shot=Math.max(0,Math.min(shot,count-1));
+  const sig=JSON.stringify([o,state.cur,shot]);if(el.dataset.sig===sig)return;
   const entering=!el.dataset.sig||el.dataset.id!==id;el.dataset.sig=sig;el.dataset.id=id;
-  const b=src(o.before[shot]),a=src(o.after[shot]),both=b&&a;
-  const fig=(u,l)=>`<figure>${u?`<img class="develop" src="${esc(u)}" alt="${l} photo">`:`No ${l.toLowerCase()} photo yet`}<span class="tag">${l}</span></figure>`;
-  const strip=count>1?`<div class="strip" role="group" aria-label="Photos in this order">${Array.from({length:count},(_,i)=>{const u=src(o.before[i]||o.after[i],true);return `<button type="button" data-shot="${i}" aria-pressed="${i===shot}" aria-label="Photo ${i+1} of ${count}"><img src="${esc(u)}" alt=""><span>${i+1}</span></button>`}).join("")}</div>`:"";
-  const hasFiles=[...o.before,...o.after].some(r=>!r.startsWith("sample:"));
+  const scrolled=el.querySelector(".strip")?.scrollLeft||0;
+  const big=count?`<figure class="big"><img class="develop" src="${esc(src(o.photos[shot]))}" alt="Photo ${shot+1} of ${count}">${count>1?`<span class="tag">${shot+1} of ${count}</span><button type="button" class="arrow prev" data-shot="${(shot+count-1)%count}" aria-label="Previous photo">${icon("chev")}</button><button type="button" class="arrow next" data-shot="${(shot+1)%count}" aria-label="Next photo">${icon("chev")}</button>`:""}</figure>`:`<figure class="big">${icon("image")}<p>No photos yet. Press Edit order to add some.</p></figure>`;
+  const strip=count>1?`<div class="strip" role="group" aria-label="Photos in this order">${o.photos.map((r,i)=>`<button type="button" data-shot="${i}" aria-pressed="${i===shot}" aria-label="Photo ${i+1} of ${count}"><img src="${esc(src(r,true))}" alt=""><span>${i+1}</span></button>`).join("")}</div>`:"";
+  const hasFiles=o.photos.some(r=>!r.startsWith("sample:"));
   const rise=n=>entering?`rise" style="--n:${n}`:"";
   el.innerHTML=`<div class="glass head ${rise(0)}"><button type="button" class="btn square" data-go="" aria-label="Back to orders" title="Back to orders">${icon("back")}</button><h2>${esc(o.id)}</h2>${pill(o.status)}<div class="spacer"></div>
     ${o.status<3?`<button type="button" class="btn primary" data-next="${esc(o.id)}">${icon("check")}Mark ${STATUS[o.status+1]}</button>`:""}
@@ -161,12 +173,12 @@ function renderDetail(id){
     <button type="button" class="btn" data-edit="${esc(o.id)}">${icon("edit")}Edit order</button><button type="button" class="btn square" data-del="${esc(o.id)}" aria-label="Delete order" title="Delete order">${icon("trash")}</button></div>
   <div class="glass steps ${rise(1)}" role="group" aria-label="Order status">${STATUS.map((s,i)=>`<button type="button" data-status="${i}" class="${i===o.status?"now":i<o.status?"past":""}" aria-pressed="${i===o.status}"><i>${i<o.status?icon("check"):i+1}</i>${s}</button>`).join("")}</div>
   <div class="detail"><div class="glass panel viewer${count>1?" many":""} ${rise(2)}">
-    ${both?`<div class="seg" id="viewseg"><span class="thumbpill"></span><button type="button" data-view="slider">${icon("slider")}Slider</button><button type="button" data-view="side">${icon("columns")}Side by side</button></div>`:""}
-    ${both&&state.view==="slider"?`<div class="compare"><img class="develop" src="${esc(b)}" alt="Unedited photo"><img class="after develop" src="${esc(a)}" alt="Edited photo"><div class="line"></div><div class="knob">${icon("slider")}</div><span class="tag">Before</span><span class="tag right">After</span><input type="range" min="0" max="100" value="50" aria-label="Drag to compare before and after"></div>`:`<div class="side">${fig(b,"Before")}${fig(a,"After")}</div>`}
+    ${big}
     ${strip}
   </div><div class="aside">
     <div class="glass panel facts ${rise(3)}">
       ${fact("user","Customer",esc(o.name)||"—")}
+      ${fact("store","Branch",esc(o.branch)||"—")}
       ${fact("phone","Telephone",esc(o.phone)||"—",o.phone?`<button type="button" class="btn square" data-call="${dial(o.phone)}" aria-label="Call" title="Call">${icon("phone")}</button><button type="button" class="btn square" data-copy="${esc(o.phone)}" aria-label="Copy number" title="Copy number">${icon("copy")}</button>`:"")}
     </div>
     <div class="glass panel facts ${rise(4)}">
@@ -178,8 +190,8 @@ function renderDetail(id){
     </div>
     <div class="glass panel ${rise(5)}">${fact("note","Notes",`<span class="notes">${esc(o.notes)||"None"}</span>`).replace("<div>",'<div class="facts"><div>')}</div></div>
   </div></div>`;
-  if(both)seg($("viewseg"),state.view==="side"?1:0);
-  if(entering&&both&&state.view==="slider")sweepCompare();
+  const bar=el.querySelector(".strip");
+  if(bar){bar.scrollLeft=scrolled;bar.children[shot].scrollIntoView({block:"nearest",inline:"nearest"})}
 }
 
 function route(){
@@ -200,7 +212,7 @@ function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show")
 const why=e=>typeof e==="string"?e:(e?.message||"Something went wrong. Try again.");
 
 /* ---------- motion ---------- */
-let lastRoute=null,sweepRun=0,booted=false;
+let lastRoute=null,booted=false;
 function countUp(){
   if(!look.animations)return;
   for(const el of document.querySelectorAll(".stat b")){
@@ -209,15 +221,6 @@ function countUp(){
     const step=t=>{const p=Math.min(1,(t-t0)/900);el.textContent=p<1?m[1]+(end*(1-(1-p)**3)).toLocaleString(undefined,{minimumFractionDigits:dec,maximumFractionDigits:dec}):text;if(p<1)requestAnimationFrame(step)};
     requestAnimationFrame(step);
   }
-}
-/* the before/after divider sweeps across once when an order opens */
-function sweepCompare(){
-  const box=document.querySelector(".compare"),run=++sweepRun;
-  if(!box||!look.animations)return;
-  const range=box.querySelector("input"),t0=performance.now();let touched=false;
-  range.addEventListener("pointerdown",()=>touched=true);range.addEventListener("keydown",()=>touched=true);
-  const step=t=>{if(touched||run!==sweepRun||!box.isConnected)return;const p=Math.min(1,Math.max(0,(t-t0-250)/1600)),v=p<1?50+45*Math.sin(p*Math.PI*2)*(1-p*.35):50;box.style.setProperty("--pos",v+"%");range.value=v;if(p<1)requestAnimationFrame(step)};
-  requestAnimationFrame(step);
 }
 document.addEventListener("pointerdown",e=>{
   const b=e.target.closest(".btn,.stat,.seg button,.chips button,.steps button");if(!b||!look.animations)return;
@@ -245,26 +248,16 @@ addEventListener("keydown",e=>{
   if(e.key==="Escape"){
     if(!$("confirm").hidden)$("cno").click();
     else if(!$("form").hidden&&!busy)closeForm();
+  }else if((e.key==="ArrowLeft"||e.key==="ArrowRight")&&!$("v-detail").hidden&&$("form").hidden&&$("confirm").hidden){
+    document.querySelector(e.key==="ArrowLeft"?".arrow.prev":".arrow.next")?.click();
   }else if(e.key==="Enter"&&e.target.matches?.(".order"))go("order-"+e.target.dataset.id);
 });
 
 /* ---------- form ---------- */
-const FIELDS=["name","phone","service","size","cw","ch","cost","status","received","given","notes"];
-const pending={before:[],after:[]};
+const FIELDS=["name","branch","phone","service","size","cw","ch","cost","status","received","given","notes"];
+let pending=[];
 let editing=null,busy=false;
-const CUSTOMERS=["Horizon - POS","Horizon - Valpark","Horizon - South","Horizon - Tobago"];
-$("who").innerHTML='<option value="">Choose a customer</option>'+CUSTOMERS.map(c=>`<option>${c}</option>`).join("")+'<option value="custom">Custom name…</option>';
-/* #name always holds what gets saved; the box only shows for a custom name */
-function showName(){
-  const n=$("name").value;
-  $("who").value=CUSTOMERS.includes(n)?n:n?"custom":"";
-  $("name").hidden=$("who").value!=="custom";
-}
-$("who").onchange=()=>{
-  const custom=$("who").value==="custom";
-  $("name").value=custom?"":$("who").value;$("name").hidden=!custom;
-  if(custom)$("name").focus();
-};
+$("branch").innerHTML='<option value="">Choose a branch</option>'+BRANCHES.map(b=>`<option>${b}</option>`).join("");
 $("size").innerHTML=SIZES.concat("Custom").map(s=>`<option>${s}</option>`).join("");
 $("status").innerHTML=STATUS.map((s,i)=>`<option value="${i}">${s}</option>`).join("");
 
@@ -276,10 +269,10 @@ function formatPhone(v){
   if(d.length>3)return `${d.slice(0,3)}-${d.slice(3)}`;
   return d;
 }
-function drawZone(k){
-  const title=k==="before"?"Unedited photos (before)":"Edited photos (after)",items=pending[k];
-  $("dz-"+k).innerHTML=`<label class="drop" data-zone="${k}"><input type="file" id="file-${k}" accept="image/*" multiple aria-label="${title}">${icon("upload")}<b>${title}</b><small>${items.length?"Add more":"Drop images here or click to choose"}</small></label>
-  <div class="picks">${items.map((p,i)=>`<span class="pick"><img src="${esc(p.url||src(p.ref,true))}" alt="${title} ${i+1}"><i>${i+1}</i><button type="button" data-clear="${k}" data-i="${i}" aria-label="Remove ${k} photo ${i+1}">${icon("x")}</button></span>`).join("")}</div>`;
+function drawZone(){
+  const n=pending.length,full=n>=MAX_PHOTOS;
+  $("dz").innerHTML=`<label class="drop${full?" full":""}" data-zone><input type="file" id="files" accept="image/*" multiple aria-label="Photos"${full?" disabled":""}>${icon("upload")}<b>${full?`All ${MAX_PHOTOS} photos added`:n?"Add more photos":"Add photos or artwork"}</b><small>${full?"Remove one to add another":`Drop images here or click to choose. ${n} of ${MAX_PHOTOS} added`}</small></label>
+  <div class="picks">${pending.map((p,i)=>`<span class="pick"><img src="${esc(p.url||src(p.ref,true))}" alt="Photo ${i+1}"><i>${i+1}</i><button type="button" data-clear="${i}" aria-label="Remove photo ${i+1}">${icon("x")}</button></span>`).join("")}</div>`;
 }
 const TYPES={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","image/bmp":"bmp"};
 /* the original file is kept at full size; the list uses a small copy */
@@ -289,32 +282,37 @@ async function thumbnail(file){
   const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);
   return new Promise(ok=>c.toBlob(ok,"image/jpeg",.85));
 }
-async function takeFiles(k,files){
-  const chosen=pending[k];let skipped=0;
+async function takeFiles(files){
+  const chosen=pending;let skipped=0,over=0;
   for(const file of [...files]){
     const ext=TYPES[file.type];
     if(!ext){skipped++;continue}
-    try{chosen.push({file,ext,thumb:await thumbnail(file),url:URL.createObjectURL(file)})}catch{skipped++}
-    if(pending[k]!==chosen)return; /* the form was reopened meanwhile */
-    drawZone(k);
+    if(chosen.length>=MAX_PHOTOS){over++;continue}
+    try{
+      const thumb=await thumbnail(file);
+      /* two drops can overlap, so the limit is checked again */
+      if(chosen.length>=MAX_PHOTOS){over++;continue}
+      chosen.push({file,ext,thumb,url:URL.createObjectURL(file)});
+    }catch{skipped++}
+    if(pending!==chosen)return; /* the form was reopened meanwhile */
+    drawZone();
   }
-  if(k==="after"&&chosen.length&&$("status").value==="0")$("status").value="1";
-  if(skipped)toast(`${skipped} file${skipped>1?"s were":" was"} skipped. Use JPEG, PNG, WebP, GIF or BMP images.`);
+  if(over)toast(`An order holds up to ${MAX_PHOTOS} photos, so ${over} ${over>1?"were":"was"} left out.`);
+  else if(skipped)toast(`${skipped} file${skipped>1?"s were":" was"} skipped. Use JPEG, PNG, WebP, GIF or BMP images.`);
 }
 function openForm(id){
   if(!state.ready||!$("form").hidden)return;
   editing=id?state.orders.find(o=>o.id===id):null;
-  const o=editing||{name:"",phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),given:"",notes:""};
+  const o=editing||{name:"",branch:"",phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),given:"",notes:""};
   FIELDS.forEach(f=>$(f).value=o[f]);
-  showName();
-  for(const k of ["before","after"]){pending[k]=(o[k]||[]).map(ref=>({ref}));drawZone(k)}
+  pending=(o.photos||[]).map(ref=>({ref}));drawZone();
   $("ftitle").textContent=editing?"Edit order "+editing.id:"New order";
   $("fnum").textContent=editing?"The order number can't be changed.":"The order number is assigned when you save, based on the year received.";
   $("costl").textContent=`Cost (${state.cur})`;$("custom").hidden=o.size!=="Custom";$("ferr").textContent="";
   lastFocus=document.activeElement;
   $("form").hidden=false;lock();
   document.querySelector("#form .body").scrollTop=0;
-  $("who").focus({preventScroll:true});
+  $("name").focus({preventScroll:true});
 }
 $("phone").oninput=e=>{if(e.inputType!=="deleteContentBackward")e.target.value=formatPhone(e.target.value)};
 $("size").onchange=()=>$("custom").hidden=$("size").value!=="Custom";
@@ -326,27 +324,24 @@ $("f").onsubmit=async e=>{
   e.preventDefault();if(busy)return;
   const v=Object.fromEntries(FIELDS.map(f=>[f,$(f).value.trim()]));
   const fail=m=>{$("ferr").textContent=m};
-  if($("who").value==="custom"&&!v.name)return fail("Type the customer's name, or pick one from the list.");
+  if(!v.name)return fail("Type the customer's name.");
+  if(!v.branch)return fail("Choose the branch the job came from.");
   if(v.phone.replace(/\D/g,"").length<7)return fail("Enter a telephone number with at least 7 digits.");
   if(v.size==="Custom"&&!(v.cw>0&&v.ch>0))return fail("Enter both the custom width and height.");
   if(v.cost===""||!(+v.cost>=0))return fail("Enter the cost (0 or more).");
   if(!v.received)return fail("Choose the date received.");
   if(v.given&&v.given<v.received)return fail("Date given can't be earlier than date received.");
   busy=true;$("save").disabled=true;$("save").textContent="Saving…";fail("");
-  const uploaded=[];
   try{
-    const o={...v,cost:Math.round(+v.cost*100)/100,status:+v.status,sample:false,updatedAt:Date.now()};
-    for(const k of ["before","after"]){
-      o[k]=[];
-      for(const p of pending[k]){
-        if(p.file){p.ref=await store.upload(p);delete p.file;uploaded.push(p.ref)}
-        o[k].push(p.ref);
-      }
+    const o={...v,cost:Math.round(+v.cost*100)/100,status:+v.status,sample:false,updatedAt:Date.now(),photos:[]};
+    for(const p of pending){
+      if(p.file){p.ref=await store.upload(p);delete p.file}
+      o.photos.push(p.ref);
     }
     const old=editing;let id;
     if(old){id=old.id;await store.update(id,{...o,year:old.year,seq:old.seq})}
     else id=await store.create(o);
-    if(old)for(const k of ["before","after"])for(const ref of old[k])if(!o[k].includes(ref))store.drop(ref);
+    if(old)for(const ref of old.photos)if(!o.photos.includes(ref))store.drop(ref);
     closeForm();toast(old?`Order ${id} updated`:`Order ${id} saved`);go("order-"+id);
   }catch(err){fail(why(err))}
   finally{busy=false;$("save").disabled=false;$("save").textContent="Save order"}
@@ -359,7 +354,7 @@ async function setStatus(id,status){
   try{await store.update(id,{...rest,status,given:status===3?o.given||today():"",updatedAt:Date.now()});toast(`Order ${id}: ${STATUS[status]}`)}catch(err){toast(why(err))}
 }
 document.addEventListener("click",async e=>{
-  const t=e.target.closest("[data-go],[data-copy],[data-call],[data-sort],[data-filter],[data-edit],[data-del],[data-next],[data-status],[data-view],[data-clear],[data-shot],[data-folder],.order");
+  const t=e.target.closest("[data-go],[data-copy],[data-call],[data-sort],[data-filter],[data-edit],[data-del],[data-next],[data-status],[data-clear],[data-shot],[data-folder],.order");
   if(!t)return;const d=t.dataset;
   if("go" in d)go(d.go);
   else if("copy" in d){try{await navigator.clipboard.writeText(d.copy);toast("Number copied")}catch{toast("Copy is blocked. Select the number instead.")}}
@@ -367,34 +362,28 @@ document.addEventListener("click",async e=>{
   else if(d.sort){state.dir=state.sort===d.sort?-state.dir:1;state.sort=d.sort;renderList()}
   else if("filter" in d){state.filter=d.filter;renderList()}
   else if(d.edit)openForm(d.edit);
-  else if(d.view){
-    state.view=d.view;
-    /* let the pill slide before the pictures are redrawn */
-    seg($("viewseg"),d.view==="side"?1:0);setTimeout(route,look.animations?220:0);
-  }
-  else if(d.clear){e.preventDefault();pending[d.clear].splice(+d.i,1);drawZone(d.clear)}
+  else if(d.clear){e.preventDefault();pending.splice(+d.clear,1);drawZone()}
   else if("shot" in d){shot=+d.shot;route()}
   else if(d.status!==undefined)setStatus($("v-detail").dataset.id,+d.status);
   else if(d.folder){
     const o=state.orders.find(a=>a.id===d.folder);if(!o)return;
-    const files=["before","after"].flatMap(k=>o[k].map((name,i)=>({name,label:`${k}-${i+1}`})).filter(f=>!f.name.startsWith("sample:")));
+    const files=o.photos.map((name,i)=>({name,label:`photo-${i+1}`})).filter(f=>!f.name.startsWith("sample:"));
     try{await invoke("order_folder",{id:o.id,files})}catch(err){toast(why(err))}
   }
   else if(d.del){
     const o=state.orders.find(a=>a.id===d.del);
     if(!o||!await confirmBox(`Delete order ${o.id} and its photos? This can't be undone. Its number won't be used again.`))return;
-    try{await store.remove(o.id);[...o.before,...o.after].forEach(ref=>store.drop(ref));go("");toast(`Order ${o.id} deleted`)}catch(err){toast(why(err))}
+    try{await store.remove(o.id);o.photos.forEach(ref=>store.drop(ref));go("");toast(`Order ${o.id} deleted`)}catch(err){toast(why(err))}
   }else if(d.next){
     const o=state.orders.find(a=>a.id===d.next);if(o)setStatus(o.id,o.status+1);
   }else if(d.id)go("order-"+d.id);
 });
-document.addEventListener("input",e=>{if(e.target.closest(".compare"))e.target.parentNode.style.setProperty("--pos",e.target.value+"%")});
-document.addEventListener("change",e=>{const m=e.target.id.match(/^file-(before|after)$/);if(m)takeFiles(m[1],e.target.files)});
+document.addEventListener("change",e=>{if(e.target.id==="files")takeFiles(e.target.files)});
 for(const ev of ["dragover","dragleave","drop"])document.addEventListener(ev,e=>{
   if(ev!=="dragleave")e.preventDefault();
   const z=e.target.closest?.("[data-zone]");if(!z)return;
   z.classList.toggle("over",ev==="dragover");
-  if(ev==="drop")takeFiles(z.dataset.zone,e.dataTransfer.files);
+  if(ev==="drop")takeFiles(e.dataTransfer.files);
 });
 $("new").onclick=()=>openForm();
 $("q").oninput=()=>renderList();
@@ -560,7 +549,7 @@ async function matchColours(){
 /* ---------- export, updates, window ---------- */
 $("csv").onclick=async()=>{
   const cell=v=>{let t=String(v??"");if(/^[=+\-@\t]/.test(t))t="'"+t;return `"${t.replace(/"/g,'""')}"`};
-  const rows=[["Order","Name","Phone","Service","Size","Cost","Received","Given","Status","Notes"],...[...state.orders].sort(byNum).map(o=>[o.id,o.name,o.phone,o.service,sizeText(o),o.cost,o.received,o.given,STATUS[o.status],o.notes])];
+  const rows=[["Order","Name","Branch","Phone","Service","Size","Cost","Received","Given","Status","Notes"],...[...state.orders].sort(byNum).map(o=>[o.id,o.name,o.branch,o.phone,o.service,sizeText(o),o.cost,o.received,o.given,STATUS[o.status],o.notes])];
   try{if(await invoke("export_csv",{name:`orders-${today()}.csv`,text:"\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")}))toast("CSV saved")}catch(e){toast(why(e))}
 };
 async function checkUpdate(manual){
@@ -591,7 +580,7 @@ $("w-close").onclick=async()=>{
 /* ---------- start ---------- */
 function notice(t){$("notice").textContent=t;$("notice").hidden=!t}
 function receive(list,cur){
-  state.orders=list.filter(o=>o&&Number.isInteger(o.seq)).map(o=>({...o,phone:String(o.phone??""),name:String(o.name||(o.sample&&SAMPLES[o.seq-1]?.name)||""),before:list_(o.before),after:list_(o.after),notes:String(o.notes??""),size:String(o.size??""),status:[0,1,2,3].includes(o.status)?o.status:0}));
+  state.orders=list.filter(o=>o&&Number.isInteger(o.seq)).map(upgradeOrder).map(o=>({...o,phone:String(o.phone??""),name:o.name||(o.sample&&SAMPLES[o.seq-1]?.name)||"",branch:o.branch||(o.sample&&SAMPLES[o.seq-1]?.branch)||"",notes:String(o.notes??""),size:String(o.size??""),status:[0,1,2,3].includes(o.status)?o.status:0}));
   state.cur=cur;state.ready=true;
   if($("currency")&&document.activeElement!==$("currency"))$("currency").value=cur;
   route();

@@ -28,8 +28,8 @@
 ### 🔢 Orders that number themselves
 `2027-001`, `2027-002` and on, listed in strict order. Numbers are never reused.
 
-### 🖼️ Before and after
-Several photos per order. Compare each pair with a slider or side by side.
+### 🖼️ Up to 15 photos per order
+Drop in photos or artwork, then flip through them full size.
 
 ### 📁 A folder for every order
 One click opens the order's photos with tidy file names, ready to print or hand over.
@@ -41,7 +41,7 @@ One click opens the order's photos with tidy file names, ready to print or hand 
 Received → In Progress → Ready for Pickup → Given/Completed, moved on with one click.
 
 ### 🔎 Find anything
-Search by order number, customer, phone or notes. Sort any column.
+Search by order number, customer, phone, branch or notes. Sort any column.
 
 ### 💾 Yours, on your PC
 Full-size photos, a daily copy of the order list, one-click backup and CSV export.
@@ -50,10 +50,10 @@ Full-size photos, a daily copy of the order list, one-click backup and CSV expor
 </tr>
 </table>
 
-## 🔍 Compare before you hand it over
+## 🔍 Everything about a job on one page
 
 <div align="center">
-<img src="docs/compare.png" width="860" alt="Order page with a before and after slider">
+<img src="docs/compare.png" width="860" alt="Order page with a photo viewer">
 </div>
 
 ## 🎨 Make it yours

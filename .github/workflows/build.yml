@@ -45,7 +45,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           version=$(node -p "require('./package.json').version")
-          [ "$TAG" = "v$version" ] || { echo "::error::Name the tag v$version"; exit 1; }
+          [ "${TAG#v}" = "$version" ] || { echo "::error::Name the tag v$version"; exit 1; }
           [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY secret"; exit 1; }
           npx tauri build --config src-tauri/release.conf.json
           node scripts/latest-json.mjs "$TAG" "$GITHUB_REPOSITORY"
