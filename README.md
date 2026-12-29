@@ -32,7 +32,7 @@
 Drop, paste or pick them, each with its own size and number of copies.
 
 ### 💵 Prices and due dates
-The cost fills in from your price list, and late jobs turn red.
+Photo paper, canvas, scanning and restoration are priced for you, and late jobs turn red.
 
 ### 📁 A folder for every order
 One click opens the order's photos with tidy file names, ready to print or hand over.

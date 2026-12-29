@@ -87,6 +87,11 @@
         <label><span>Copies of each</span><input id="qty" class="field" type="number" min="1" max="999" step="1" inputmode="numeric"></label>
         <label><span id="costl">Cost</span><input id="cost" class="field" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></label>
       </div>
+      <div class="grid three">
+        <label id="paperwrap"><span>Printed on</span><select id="paper" class="field"><option value="photo">Photo paper</option><option value="canvas">Archival canvas</option></select></label>
+        <label id="restorewrap"><span>Restoration time, each photo</span><select id="restore" class="field"></select></label>
+        <label><span>Scanning</span><select id="scan" class="field"><option value="">No scanning</option><option value="yes">Scan each original</option></select></label>
+      </div>
       <p class="hint" id="pricehint"></p>
       <div class="grid" id="custom" hidden>
         <label><span>Width (inches)</span><input id="cw" class="field" type="number" min="0.1" step="0.1"></label>

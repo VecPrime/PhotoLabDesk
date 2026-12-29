@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const STATUS=["Received","In Progress","Ready for Pickup","Given/Completed"];
-const SIZES=["3.5×5","4×6","5×7","6×8","8×10","8×12","11×14","16×20","20×30"];
+const SIZES=["3.5×5","4×6","5×7","6×8","8×10","8×12","10×15","11×14","11×17","12×16","12×18","13×19","16×20","16×24","18×24","20×30","24×36"];
 const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
 const nice=d=>/^\d{4}-\d\d-\d\d$/.test(d)?new Date(d+"T12:00").toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"}):"—";
 const number=(y,s)=>y+"-"+String(s).padStart(3,"0");
@@ -19,7 +19,7 @@ function upgradeOrder(o){
   if(!branch&&BRANCHES.includes(old)){branch=old;name=""}
   /* photos gained their own size and copies in 2.2.0; blank means "same as the order" */
   const photos=(o.photos||[...list(before),...list(after)]).map(p=>typeof p==="string"?{ref:p,size:"",cw:"",ch:"",qty:""}:p).filter(p=>p&&p.ref);
-  return{...rest,name,branch,photos,qty:o.qty||1,due:String(o.due||""),manualCost:o.manualCost??true};
+  return{...rest,name,branch,photos,qty:o.qty||1,paper:o.paper==="canvas"?"canvas":"photo",restore:String(o.restore||""),scan:o.scan==="yes"?"yes":"",due:String(o.due||""),manualCost:o.manualCost??true};
 }
 const SAMPLES=[
  [1,"Alicia Mohammed","(555) 201-4417","Photo Restoration","5×7",45,"2027-01-04","2027-01-11",3,"Wedding portrait. Repair creases and lower-left tear. Matte finish."],
@@ -63,7 +63,7 @@ async function diskStore(){
   photoDir=boot.photoDir;sep=boot.sep;
   let data=boot.data;
   let cb=()=>{},queue=Promise.resolve();
-  const emit=()=>cb(Object.entries(data.orders).map(([id,o])=>({...o,id})),data.currency,data.prices||{},data.message||"");
+  const emit=()=>cb(Object.entries(data.orders).map(([id,o])=>({...o,id})),data.currency,data.rates||{},data.message||"");
   /* one write at a time; memory only changes after the disk write succeeds */
   const change=fn=>{const run=queue.then(async()=>{const next=structuredClone(data),out=fn(next);await invoke("save",{data:next});data=next;emit();return out});queue=run.catch(()=>{});return run};
   if(!data){data={orders:{},counters:{},currency:"TT$"};await change(d=>{for(const o of SAMPLES)d.orders[number(o.year,o.seq)]=o})}
@@ -90,28 +90,40 @@ async function diskStore(){
 
 /* ---------- state and rendering ---------- */
 const DEFAULT_MESSAGE="Hello {name}, your order {order} is ready for pickup at {branch}. Total: {total}. Thank you!";
-const state={orders:[],cur:"TT$",prices:{},message:"",ready:false,sort:"num",dir:1,filter:""};
+const state={orders:[],cur:"TT$",rates:{},message:"",ready:false,sort:"num",dir:1,filter:""};
 let store;
 const money=n=>state.cur+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const sizeText=o=>o.size==="Custom"?`${o.cw}×${o.ch}`:o.size;
-/* one line per photo (or one for the whole order when there are none yet) */
-const lineFor=(p,o)=>({size:p.size||o.size,cw:p.size?p.cw:o.cw,ch:p.size?p.ch:o.ch,qty:Math.max(1,Math.floor(+(p.qty||o.qty)||1))});
+/* blank on a photo means "same as the order" */
+const lineFor=(p,o)=>({size:p.size||o.size,cw:p.size?p.cw:o.cw,ch:p.size?p.ch:o.ch,qty:Math.max(1,Math.floor(+(p.qty||o.qty)||1)),
+  paper:p.paper||o.paper||"photo",restore:+(p.restore||o.restore)||0,scan:(p.scan||o.scan)==="yes"});
 const linesOf=o=>o.photos.length?o.photos.map(p=>lineFor(p,o)):[lineFor({},o)];
+const describe=(l,o)=>sizeText(l)+(l.paper==="canvas"&&o.service!=="Photo Restoration"?" canvas":"");
 function sizeSummary(o){
   const totals=new Map();
-  for(const l of linesOf(o))totals.set(sizeText(l),(totals.get(sizeText(l))||0)+l.qty);
+  for(const l of linesOf(o))totals.set(describe(l,o),(totals.get(describe(l,o))||0)+l.qty);
   const many=[...totals.values()].reduce((a,b)=>a+b,0)>1;
   return [...totals].map(([s,n])=>many?`${s} ×${n}`:s).join(", ");
 }
-/* printing is charged per copy, restoration once per photo */
+/* The shop's rates: printing by the square inch, scanning per 8×10 or part, restoration per half hour or part */
+const RATES={photo:1.2,canvas:1.75,scan:38,restore:75},SCAN_AREA=80;
+const rate=k=>state.rates[k]??RATES[k];
+const areaOf=l=>{const [w,h]=l.size==="Custom"?[l.cw,l.ch]:l.size.split("×");return w>0&&h>0?w*h:0};
+const cents=n=>Math.round((n+Number.EPSILON)*100)/100;
+const scanUnits=area=>Math.ceil(area/SCAN_AREA-1e-9);
+const TIERS=["Minor","Moderate","Extensive","Heavy"];
+const tier=n=>`${TIERS[n-1]||"Extended"}, up to ${n*30} min`;
 function priceOf(o){
-  const print=o.service!=="Photo Restoration",restore=o.service!=="Photo Printing",missing=new Set();let total=0;
+  const print=o.service!=="Photo Restoration",restoring=o.service!=="Photo Printing",missing=new Set(),parts={printing:0,scanning:0,restoration:0};
   for(const l of linesOf(o)){
-    const row=l.size==="Custom"?{}:state.prices[l.size]||{};
-    if(print){if(row.print>=0&&row.print!=null)total+=row.print*l.qty;else missing.add(l.size==="Custom"?"custom sizes":`${l.size} printing`)}
-    if(restore){if(row.restore>=0&&row.restore!=null)total+=row.restore;else missing.add(l.size==="Custom"?"custom sizes":`${l.size} restoration`)}
+    const area=areaOf(l);
+    if(!area&&(print||l.scan))missing.add("the custom width and height");
+    /* each print is rounded to the cent before it is multiplied by the copies */
+    if(print)parts.printing+=cents(area*rate(l.paper))*l.qty;
+    if(l.scan)parts.scanning+=scanUnits(area)*rate("scan");
+    if(restoring){if(l.restore)parts.restoration+=l.restore*rate("restore");else missing.add("the restoration time")}
   }
-  return{total:Math.round(total*100)/100,missing:[...missing]};
+  return{total:cents(parts.printing+parts.scanning+parts.restoration),parts,missing:[...missing]};
 }
 /* a job is late until it is ready for pickup */
 const late=o=>!!o.due&&o.status<2&&o.due<today();
@@ -198,7 +210,7 @@ function renderDetail(id){
   const sig=JSON.stringify([o,state.cur,shot,today()]);if(el.dataset.sig===sig)return;
   const entering=!el.dataset.sig||el.dataset.id!==id;el.dataset.sig=sig;el.dataset.id=id;
   const scrolled=el.querySelector(".strip")?.scrollLeft||0;
-  const big=count?`<figure class="big"><img class="develop" src="${esc(src(o.photos[shot].ref))}" alt="Photo ${shot+1} of ${count}"><span class="tag">${shot+1} of ${count} · ${esc(sizeText(lineFor(o.photos[shot],o)))} ×${lineFor(o.photos[shot],o).qty}</span>${count>1?`<button type="button" class="arrow prev" data-shot="${(shot+count-1)%count}" aria-label="Previous photo">${icon("chev")}</button><button type="button" class="arrow next" data-shot="${(shot+1)%count}" aria-label="Next photo">${icon("chev")}</button>`:""}</figure>`:`<figure class="big">${icon("image")}<p>No photos yet. Press Edit order to add some.</p></figure>`;
+  const big=count?`<figure class="big"><img class="develop" src="${esc(src(o.photos[shot].ref))}" alt="Photo ${shot+1} of ${count}"><span class="tag">${shot+1} of ${count} · ${esc(describe(lineFor(o.photos[shot],o),o))} ×${lineFor(o.photos[shot],o).qty}</span>${count>1?`<button type="button" class="arrow prev" data-shot="${(shot+count-1)%count}" aria-label="Previous photo">${icon("chev")}</button><button type="button" class="arrow next" data-shot="${(shot+1)%count}" aria-label="Next photo">${icon("chev")}</button>`:""}</figure>`:`<figure class="big">${icon("image")}<p>No photos yet. Press Edit order to add some.</p></figure>`;
   const strip=count>1?`<div class="strip" role="group" aria-label="Photos in this order">${o.photos.map((p,i)=>`<button type="button" data-shot="${i}" aria-pressed="${i===shot}" aria-label="Photo ${i+1} of ${count}"><img src="${esc(src(p.ref,true))}" alt=""><span>${i+1}</span></button>`).join("")}</div>`:"";
   const hasFiles=o.photos.some(p=>!p.ref.startsWith("sample:"));
   const rise=n=>entering?`rise" style="--n:${n}`:"";
@@ -221,6 +233,8 @@ function renderDetail(id){
       ${fact("money","Cost",`<span class="price">${esc(money(o.cost))}</span>`)}
       ${fact("wrench","Service",esc(o.service))}
       ${fact("ruler","Sizes and copies",esc(sizeSummary(o)))}
+      ${o.service!=="Photo Printing"&&linesOf(o).some(l=>l.restore)?fact("spark","Restoration",esc([...new Set(linesOf(o).filter(l=>l.restore).map(l=>tier(l.restore)))].join("; "))):""}
+      ${linesOf(o).some(l=>l.scan)?fact("upload","Scanning",`${linesOf(o).filter(l=>l.scan).length} original(s)`):""}
       ${fact("calendar","Received",nice(o.received))}
       ${fact("clock","Due",`<span class="${late(o)?"bad":dueToday(o)?"soon":""}">${o.due?nice(o.due):"—"}</span>`)}
       ${fact("bag","Given",nice(o.given))}
@@ -294,13 +308,15 @@ addEventListener("keydown",e=>{
 });
 
 /* ---------- form ---------- */
-const FIELDS=["name","branch","phone","service","size","qty","cw","ch","cost","status","received","due","given","notes"];
+const FIELDS=["name","branch","phone","service","size","qty","paper","restore","scan","cw","ch","cost","status","received","due","given","notes"];
 let pending=[];
 /* manual: staff typed the cost. filled: the box holds a figure from the price list */
 let manual=false,filled=false;
 let editing=null,busy=false;
 $("branch").innerHTML='<option value="">Choose a branch</option>'+BRANCHES.map(b=>`<option>${b}</option>`).join("");
 $("size").innerHTML=SIZES.concat("Custom").map(s=>`<option>${s}</option>`).join("");
+const restoreOptions=(first,chosen)=>`<option value="">${first}</option>`+Array.from({length:16},(_,i)=>`<option value="${i+1}"${+chosen===i+1?" selected":""}>${tier(i+1)}</option>`).join("");
+$("restore").innerHTML=restoreOptions("Choose the time");
 $("status").innerHTML=STATUS.map((s,i)=>`<option value="${i}">${s}</option>`).join("");
 
 function formatPhone(v){
@@ -312,30 +328,40 @@ function formatPhone(v){
   return d;
 }
 function drawZone(){
-  const n=pending.length,full=n>=MAX_PHOTOS;
-  const sizeOptions=p=>`<option value="">${$("size").value==="Custom"?"Custom":$("size").value}</option>`+SIZES.concat("Custom").map(s=>`<option value="${s}"${p.size===s?" selected":""}>${s}</option>`).join("");
+  const n=pending.length,full=n>=MAX_PHOTOS,printing=$("service").value!=="Photo Restoration",restoring=$("service").value!=="Photo Printing";
+  const opts=(first,list,chosen)=>`<option value="">${first}</option>`+list.map(([v,l])=>`<option value="${v}"${chosen===v?" selected":""}>${l}</option>`).join("");
+  const pick=(p,i,key,label,options)=>`<select class="field wide" data-p="${key}" data-i="${i}" aria-label="${label} for photo ${i+1}">${options}</select>`;
   $("dz").innerHTML=`<label class="drop${full?" full":""}" data-zone><input type="file" id="files" accept="image/*" multiple aria-label="Photos"${full?" disabled":""}>${icon("upload")}<b>${full?`All ${MAX_PHOTOS} photos added`:n?"Add more photos":"Add photos or artwork"}</b><small>${full?"Remove one to add another":`Drop, paste or click to choose. ${n} of ${MAX_PHOTOS} added`}</small></label>
   <div class="picks">${pending.map((p,i)=>`<div class="pick"><div class="ph"><img src="${esc(p.url||src(p.ref,true))}" alt="Photo ${i+1}"><i>${i+1}</i><button type="button" data-clear="${i}" aria-label="Remove photo ${i+1}">${icon("x")}</button></div>
-    <select class="field" data-p="size" data-i="${i}" aria-label="Size of photo ${i+1}">${sizeOptions(p)}</select>
+    <select class="field" data-p="size" data-i="${i}" aria-label="Size of photo ${i+1}">${opts($("size").value,SIZES.concat("Custom").map(s=>[s,s]),p.size)}</select>
     <input class="field" type="number" min="1" max="999" step="1" data-p="qty" data-i="${i}" value="${esc(p.qty)}" placeholder="${esc($("qty").value||1)}" aria-label="Copies of photo ${i+1}" title="Copies">
-    ${p.size==="Custom"?`<input class="field" type="number" min="0.1" step="0.1" data-p="cw" data-i="${i}" value="${esc(p.cw)}" placeholder="W" aria-label="Width of photo ${i+1}"><input class="field" type="number" min="0.1" step="0.1" data-p="ch" data-i="${i}" value="${esc(p.ch)}" placeholder="H" aria-label="Height of photo ${i+1}">`:""}</div>`).join("")}</div>`;
+    ${p.size==="Custom"?`<input class="field" type="number" min="0.1" step="0.1" data-p="cw" data-i="${i}" value="${esc(p.cw)}" placeholder="W" aria-label="Width of photo ${i+1}"><input class="field" type="number" min="0.1" step="0.1" data-p="ch" data-i="${i}" value="${esc(p.ch)}" placeholder="H" aria-label="Height of photo ${i+1}">`:""}
+    ${printing?pick(p,i,"paper","Paper",opts($("paper").value==="canvas"?"Canvas (order)":"Photo paper (order)",[["photo","Photo paper"],["canvas","Canvas"]],p.paper)):""}
+    ${restoring?pick(p,i,"restore","Restoration time",restoreOptions("Time: as order",p.restore)):""}
+    ${pick(p,i,"scan","Scanning",opts($("scan").value?"Scan (order)":"No scan (order)",[["yes","Scan"],["no","No scan"]],p.scan))}</div>`).join("")}</div>`;
 }
-const draft=()=>({service:$("service").value,size:$("size").value,cw:$("cw").value,ch:$("ch").value,qty:$("qty").value,photos:pending});
+const draft=()=>({...Object.fromEntries(["service","size","cw","ch","qty","paper","restore","scan"].map(f=>[f,$(f).value])),photos:pending});
 /* fills the cost from the price list unless staff have typed their own */
 function refreshPrice(changed=true){
-  const{total,missing}=priceOf(draft()),hint=$("pricehint"),any=Object.keys(state.prices).length;
+  const{total,parts,missing}=priceOf(draft()),hint=$("pricehint");
   if(changed&&!manual){
     if(!missing.length){$("cost").value=total;filled=true}
     else if(filled){$("cost").value="";filled=false}
   }
-  if(!any)hint.innerHTML="Add your prices under Prices and the cost fills itself in.";
-  else if(missing.length)hint.textContent=`No price yet for ${missing.join(", ")}. Type the cost.`;
-  else if($("cost").value!==""&&+$("cost").value===total)hint.textContent="Cost matches the price list.";
-  else hint.innerHTML=`Price list says ${esc(money(total))}. <button type="button" class="link" id="useprice">Use it</button>`;
+  const breakdown=Object.entries(parts).filter(([,v])=>v).map(([k,v])=>`${k} ${money(v)}`).join(" + ");
+  if(missing.length)hint.textContent=`Choose ${missing.join(" and ")} to work out the price, or type the cost.`;
+  else if($("cost").value!==""&&+$("cost").value===total)hint.textContent=`Price: ${breakdown||money(0)}`;
+  else hint.innerHTML=`Price list says ${esc(money(total))} (${esc(breakdown||"nothing to charge")}). <button type="button" class="link" id="useprice">Use it</button>`;
+}
+/* shows only the choices the service needs */
+function showService(){
+  $("paperwrap").hidden=$("service").value==="Photo Restoration";
+  $("restorewrap").hidden=$("service").value==="Photo Printing";
 }
 $("pricehint").onclick=e=>{if(e.target.id==="useprice"){manual=false;refreshPrice()}};
 $("cost").oninput=()=>{manual=$("cost").value!=="";filled=false;refreshPrice(false)};
-$("service").onchange=()=>refreshPrice();
+$("service").onchange=()=>{showService();drawZone();refreshPrice()};
+for(const id of ["paper","restore","scan"])$(id).onchange=()=>{drawZone();refreshPrice()};
 for(const id of ["cw","ch"])$(id).oninput=()=>refreshPrice();
 $("qty").oninput=()=>{for(const i of $("dz").querySelectorAll('[data-p="qty"]'))i.placeholder=$("qty").value||1;refreshPrice()};
 $("dz").addEventListener("input",e=>{
@@ -362,7 +388,7 @@ async function takeFiles(files){
       const thumb=await thumbnail(file);
       /* two drops can overlap, so the limit is checked again */
       if(chosen.length>=MAX_PHOTOS){over++;continue}
-      chosen.push({file,ext,thumb,url:URL.createObjectURL(file),size:"",cw:"",ch:"",qty:""});
+      chosen.push({file,ext,thumb,url:URL.createObjectURL(file),size:"",cw:"",ch:"",qty:"",paper:"",restore:"",scan:""});
     }catch{skipped++}
     if(pending!==chosen)return; /* the form was reopened meanwhile */
     drawZone();refreshPrice();
@@ -373,9 +399,9 @@ async function takeFiles(files){
 function openForm(id){
   if(!state.ready||!$("form").hidden)return;
   editing=id?state.orders.find(o=>o.id===id):null;
-  const o=editing||{name:"",branch:"",phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),due:"",given:"",notes:"",qty:1,manualCost:false};
+  const o=editing||{name:"",branch:"",phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),due:"",given:"",notes:"",qty:1,paper:"photo",restore:"",scan:"",manualCost:false};
   FIELDS.forEach(f=>$(f).value=o[f]);
-  pending=(o.photos||[]).map(p=>({...p}));drawZone();
+  pending=(o.photos||[]).map(p=>({paper:"",restore:"",scan:"",...p}));showService();drawZone();
   manual=!!o.manualCost;filled=!manual&&o.cost!=="";
   $("ftitle").textContent=editing?"Edit order "+editing.id:"New order";
   $("fnum").textContent=editing?"The order number can't be changed.":"The order number is assigned when you save, based on the year received.";
@@ -415,7 +441,7 @@ $("f").onsubmit=async e=>{
     const o={...v,cost:Math.round(+v.cost*100)/100,status:+v.status,qty:+v.qty||1,manualCost:manual,sample:false,updatedAt:Date.now(),photos:[]};
     for(const p of pending){
       if(p.file){p.ref=await store.upload(p);delete p.file}
-      o.photos.push({ref:p.ref,size:p.size,cw:p.cw,ch:p.ch,qty:p.qty});
+      o.photos.push({ref:p.ref,size:p.size,cw:p.cw,ch:p.ch,qty:p.qty,paper:p.paper,restore:p.restore,scan:p.scan});
     }
     const old=editing;let id;
     if(old){id=old.id;await store.update(id,{...o,year:old.year,seq:old.seq})}
@@ -451,7 +477,7 @@ document.addEventListener("click",async e=>{
   else if(d.folder){
     const o=state.orders.find(a=>a.id===d.folder);if(!o)return;
     /* size and copies go in the file name, ready for printing */
-    const files=o.photos.map((p,i)=>{const l=lineFor(p,o);return{name:p.ref,label:`photo-${i+1}-${sizeText(l).replace("×","x").replace(/[^0-9x.]/g,"").replace(/\.{2,}/g,".")}-x${l.qty}`}}).filter(f=>!f.name.startsWith("sample:"));
+    const files=o.photos.map((p,i)=>{const l=lineFor(p,o);return{name:p.ref,label:`photo-${i+1}-${sizeText(l).replace("×","x").replace(/[^0-9x.]/g,"").replace(/\.{2,}/g,".")}${l.paper==="canvas"&&o.service!=="Photo Restoration"?"-canvas":""}-x${l.qty}`}}).filter(f=>!f.name.startsWith("sample:"));
     try{await invoke("order_folder",{id:o.id,files})}catch(err){toast(why(err))}
   }
   else if(d.del){
@@ -641,19 +667,18 @@ async function matchColours(){
 function showPrices(){
   const view=$("v-prices");
   if(!view.firstChild){
-    const box=(size,kind,label)=>`<input class="field" type="number" min="0" step="0.01" inputmode="decimal" placeholder="—" data-size-price="${size}" data-kind="${kind}" aria-label="${label} price for ${size}">`;
-    view.innerHTML=card("Price list","money",`<p class="muted">Printing is charged for every copy. Restoration is charged once per photo. Leave a box empty if you have no set price.</p>
-        <div class="prices"><b>Size</b><b>Printing, per copy</b><b>Restoration, per photo</b>${SIZES.map(s=>`<span>${s}</span>${box(s,"print","Printing")}${box(s,"restore","Restoration")}`).join("")}</div>`,`<span class="muted" id="curtag"></span>`)
+    const field=(key,label,unit)=>`<label><span>${label}</span><input class="field" type="number" min="0" step="0.01" inputmode="decimal" data-rate="${key}" aria-label="${label}"><small class="muted">${unit}</small></label>`;
+    view.innerHTML=card("Rates","money",`<div class="grid four rates">${field("photo","Photo paper","per square inch")}${field("canvas","Archival canvas","per square inch")}${field("scan","Scanning","per 8×10 or part of one")}${field("restore","Restoration","per 30 minutes or part")}</div>`,`<span class="muted" id="curtag"></span>`)
+      +card("Price list","ruler",`<div class="prices" id="table"></div><p class="muted">Worked out from the rates above. Custom sizes are priced the same way.</p><p class="muted" id="tiers"></p>`)
       +card("WhatsApp message","chat",`<textarea id="message" class="field" rows="3" maxlength="600" aria-label="Order ready message"></textarea>
         <p class="muted">{name}, {order}, {branch} and {total} are filled in for each order.</p><p class="bubble" id="bubble"></p>`);
     view.addEventListener("change",async e=>{
-      const d=e.target.dataset;
+      const key=e.target.dataset.rate;
       try{
-        if(d.sizePrice){
-          const prices=structuredClone(state.prices),row=prices[d.sizePrice]||={},v=e.target.value.trim();
-          if(v===""||!(+v>=0))delete row[d.kind];else row[d.kind]=Math.round(+v*100)/100;
-          if(!Object.keys(row).length)delete prices[d.sizePrice];
-          await store.settings({prices});toast("Price saved");
+        if(key){
+          const rates={...state.rates},v=e.target.value.trim();
+          if(v===""||!(+v>=0))delete rates[key];else rates[key]=+v;
+          await store.settings({rates});e.target.blur();syncPrices();toast("Rate saved");
         }else if(e.target.id==="message"){await store.settings({message:e.target.value.trim()});toast("Message saved")}
       }catch(err){toast(why(err))}
     });
@@ -670,7 +695,9 @@ function preview(template){
 function syncPrices(){
   if(!$("v-prices").firstChild)return;
   $("curtag").textContent=state.cur;
-  for(const i of $("v-prices").querySelectorAll("[data-size-price]"))if(i!==document.activeElement)i.value=state.prices[i.dataset.sizePrice]?.[i.dataset.kind]??"";
+  for(const i of $("v-prices").querySelectorAll("[data-rate]"))if(i!==document.activeElement)i.value=rate(i.dataset.rate);
+  $("table").innerHTML="<b>Size</b><b>Photo paper</b><b>Canvas</b><b>Scanning</b>"+SIZES.map(s=>{const a=areaOf({size:s});return `<span>${s}</span><span>${esc(money(cents(a*rate("photo"))))}</span><span>${esc(money(cents(a*rate("canvas"))))}</span><span>${esc(money(scanUnits(a)*rate("scan")))}</span>`}).join("");
+  $("tiers").textContent="Restoration: "+[1,2,3,4].map(n=>`${tier(n)} ${money(n*rate("restore"))}`).join(" · ")+`, then ${money(rate("restore"))} for each further 30 minutes.`;
   if($("message")!==document.activeElement){$("message").value=state.message||DEFAULT_MESSAGE;preview($("message").value)}
 }
 /* orders turn late at midnight, even if the app is left open */
@@ -712,7 +739,7 @@ $("w-close").onclick=async()=>{
 function notice(t){$("notice").textContent=t;$("notice").hidden=!t}
 function receive(list,cur,prices,message){
   state.orders=list.filter(o=>o&&Number.isInteger(o.seq)).map(upgradeOrder).map(o=>({...o,phone:String(o.phone??""),name:o.name||(o.sample&&SAMPLES[o.seq-1]?.name)||"",branch:o.branch||(o.sample&&SAMPLES[o.seq-1]?.branch)||"",notes:String(o.notes??""),size:String(o.size??""),status:[0,1,2,3].includes(o.status)?o.status:0}));
-  state.cur=cur;state.prices=prices;state.message=message;state.ready=true;
+  state.cur=cur;state.rates=prices;state.message=message;state.ready=true;
   if($("currency")&&document.activeElement!==$("currency"))$("currency").value=cur;
   route();
 }

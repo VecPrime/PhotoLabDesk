@@ -224,8 +224,9 @@ input[type="range"].r{width:100%;accent-color:var(--accent);cursor:pointer}
 .drop input{position:absolute;opacity:0;width:1px;height:1px}
 .drop:focus-within{outline:2px solid var(--accent)}
 .picks{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
-.pick{display:grid;grid-template-columns:1fr 1fr;gap:5px;align-content:start;width:132px;animation:pop .34s cubic-bezier(.34,1.45,.64,1) both}
-.pick .ph{position:relative;grid-column:1/-1;height:88px}
+.pick{display:grid;grid-template-columns:1fr 1fr;gap:5px;align-content:start;width:148px;animation:pop .34s cubic-bezier(.34,1.45,.64,1) both}
+.pick .ph{position:relative;grid-column:1/-1;height:96px}
+.pick .wide{grid-column:1/-1}
 .pick .ph img{width:100%;height:100%;object-fit:cover;border-radius:11px;border:1px solid var(--edge)}
 .pick .field{padding:5px 7px;font-size:12px;border-radius:8px}
 .pick select.field{padding-right:18px;background-position:calc(100% - 11px) 55%,calc(100% - 6px) 55%}
@@ -293,7 +294,8 @@ body:not(.booted) #app{visibility:hidden}
 .btn.wa:hover:not(:disabled){background:#17a558}
 /* price list */
 #v-prices{max-width:780px;width:100%;margin:0 auto}
-.prices{display:grid;grid-template-columns:80px 1fr 1fr;gap:8px 12px;align-items:center}
+.prices{display:grid;grid-template-columns:80px repeat(3,1fr);gap:6px 12px;font-variant-numeric:tabular-nums;user-select:text}
+.grid.rates{margin:0;align-items:start}
 .prices b{color:var(--muted);font-size:12px}
 .bubble{align-self:flex-start;max-width:440px;padding:10px 14px;border-radius:14px 14px 14px 4px;background:#128c4a;color:#fff;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 @media (max-width:1040px){.grid.four{grid-template-columns:1fr 1fr}}
