@@ -166,6 +166,20 @@ fn open_folder(app: AppHandle) -> R<()> {
     app.opener().open_path(root(&app)?.display().to_string(), None::<&str>).map_err(err)
 }
 
+/// Percent-encodes a message for use inside a link.
+fn encode(text: &str) -> String {
+    text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Opens WhatsApp with the message written; staff press send themselves.
+#[tauri::command]
+fn whatsapp(app: AppHandle, number: String, text: String) -> R<()> {
+    if number.len() < 8 || !number.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Not a phone number".into());
+    }
+    app.opener().open_url(format!("https://wa.me/{number}?text={}", encode(&text)), None::<&str>).map_err(err)
+}
+
 #[tauri::command]
 fn call(app: AppHandle, number: String) -> R<()> {
     if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit() || c == '+') {
@@ -196,7 +210,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![load, save, save_photo, save_thumb, delete_photo, order_folder, export_csv, backup, open_folder, call])
+        .invoke_handler(tauri::generate_handler![load, save, save_photo, save_thumb, delete_photo, order_folder, export_csv, backup, open_folder, call, whatsapp])
         .run(tauri::generate_context!())
         .expect("failed to start Photo Lab Desk");
 }
@@ -204,6 +218,11 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_cannot_break_out_of_the_link() {
+        assert_eq!(encode("Hi Jo & co #1?"), "Hi%20Jo%20%26%20co%20%231%3F");
+    }
 
     #[test]
     fn photo_names_cannot_escape_the_folder() {

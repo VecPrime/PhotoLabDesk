@@ -29,13 +29,19 @@
 `2027-001`, `2027-002` and on, listed in strict order. Numbers are never reused.
 
 ### 🖼️ Up to 15 photos per order
-Drop in photos or artwork, then flip through them full size.
+Drop, paste or pick them, each with its own size and number of copies.
+
+### 💵 Prices and due dates
+The cost fills in from your price list, and late jobs turn red.
 
 ### 📁 A folder for every order
 One click opens the order's photos with tidy file names, ready to print or hand over.
 
 </td>
 <td width="50%" valign="top">
+
+### 💬 One-tap "order ready"
+Opens WhatsApp with the message already written.
 
 ### 📋 Status at a glance
 Received → In Progress → Ready for Pickup → Given/Completed, moved on with one click.
