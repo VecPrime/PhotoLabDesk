@@ -8,10 +8,10 @@
 </head>
 <body>
 <div id="bgimg"></div><div id="bgdim"></div>
-<div id="loader" role="status"><div class="print"><i></i></div><h2>Developing your orders…</h2></div>
+<div id="loader" role="status"><div class="print"><i></i></div><h2>Developing your orders…</h2><div class="load"><i></i></div></div>
 <header>
   <h1>Photo lab order desk</h1>
-  <nav aria-label="Sections"><button id="nav-orders" data-go="">Orders</button><button id="nav-appearance" data-go="appearance">Appearance</button></nav>
+  <nav aria-label="Sections"><button id="nav-orders" data-go="">Orders</button><button id="nav-appearance" data-go="appearance">Appearance</button><span id="ink"></span></nav>
   <button class="btn primary" id="new">+ New order</button>
 </header>
 <main>
@@ -22,11 +22,11 @@
     <div class="stats" id="stats"></div>
     <div id="samplebar" class="banner" hidden><span>2027-001 to 2027-005 are <b>example orders</b>. Saving your first real 2027 order removes them, so it becomes 2027-001.</span><button class="btn small" id="clearSamples">Remove examples now</button></div>
     <div class="tools">
-      <input id="q" type="search" placeholder="Search order number, phone or notes" aria-label="Search orders">
+      <input id="q" type="search" placeholder="Search order number, name, phone or notes" aria-label="Search orders">
       <select id="filter" aria-label="Filter by status"></select>
       <select id="sortm" aria-label="Sort orders">
         <option value="num:1">Order number, first to last</option><option value="num:-1">Order number, last to first</option>
-        <option value="received:1">Date received</option><option value="given:1">Date given</option><option value="cost:-1">Cost, high to low</option><option value="status:1">Status</option>
+        <option value="name:1">Customer name</option><option value="received:1">Date received</option><option value="given:1">Date given</option><option value="cost:-1">Cost, high to low</option><option value="status:1">Status</option>
       </select>
       <button class="btn" id="csv">Export CSV</button>
     </div>
@@ -37,6 +37,7 @@
 
   <section id="v-appearance" class="view" hidden>
     <div class="settings">
+      <div class="panel"><h3>Animations</h3><div class="seg" id="motions"></div></div>
       <div class="panel"><h3>Theme</h3><div class="seg" id="themes"></div></div>
       <div class="panel"><h3>Button colour</h3><div class="swatches" id="swatches"></div></div>
       <div class="panel"><h3>Background picture or GIF</h3>
@@ -57,6 +58,7 @@
     <h2 id="ftitle">New order</h2>
     <p id="fnum" style="margin:6px 0 0;color:var(--muted)"></p>
     <div class="grid">
+      <div><label for="name">Customer name</label><input id="name" maxlength="80" autocomplete="off" placeholder="First and last name"></div>
       <div><label for="phone">Customer telephone</label><input id="phone" type="tel" inputmode="tel" autocomplete="off" placeholder="(555) 123-4567"></div>
       <div><label for="service">Service type</label><select id="service"><option>Photo Printing</option><option>Photo Restoration</option><option>Print + Restoration</option></select></div>
       <div><label for="size">Photo size (inches)</label><select id="size"></select></div>

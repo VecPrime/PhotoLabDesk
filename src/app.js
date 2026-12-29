@@ -9,12 +9,12 @@ const number=(y,s)=>y+"-"+String(s).padStart(3,"0");
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 const SAMPLES=[
- [1,"(555) 201-4417","Photo Restoration","5×7",45,"2027-01-04","2027-01-11",3,"Wedding portrait. Repair creases and lower-left tear. Matte finish."],
- [2,"(555) 348-9021","Photo Printing","4×6",18,"2027-01-05","",2,"30 holiday prints, glossy."],
- [3,"(555) 672-1180","Print + Restoration","8×10",85,"2027-01-08","",1,"Grandfather's service photo. Remove water stains. Customer wants it framed, black frame."],
- [4,"(555) 915-3306","Photo Restoration","11×14",120,"2027-01-12","",1,"Heavy fading. Restore tones, keep a natural sepia look."],
- [5,"(555) 430-7754","Print + Restoration","16×20",160,"2027-01-15","",0,"Family group. Lustre paper. Call before printing."]
-].map(([seq,phone,service,size,cost,received,given,status,notes])=>({year:2027,seq,phone,service,size,cw:"",ch:"",cost,received,given,status,notes,before:"sample:"+seq+":b",after:status?"sample:"+seq+":a":"",sample:true}));
+ [1,"Alicia Mohammed","(555) 201-4417","Photo Restoration","5×7",45,"2027-01-04","2027-01-11",3,"Wedding portrait. Repair creases and lower-left tear. Matte finish."],
+ [2,"Kevin Charles","(555) 348-9021","Photo Printing","4×6",18,"2027-01-05","",2,"30 holiday prints, glossy."],
+ [3,"Priya Ramdeen","(555) 672-1180","Print + Restoration","8×10",85,"2027-01-08","",1,"Grandfather's service photo. Remove water stains. Customer wants it framed, black frame."],
+ [4,"Marcus Joseph","(555) 915-3306","Photo Restoration","11×14",120,"2027-01-12","",1,"Heavy fading. Restore tones, keep a natural sepia look."],
+ [5,"Natalie Baptiste","(555) 430-7754","Print + Restoration","16×20",160,"2027-01-15","",0,"Family group. Lustre paper. Call before printing."]
+].map(([seq,name,phone,service,size,cost,received,given,status,notes])=>({year:2027,seq,name,phone,service,size,cw:"",ch:"",cost,received,given,status,notes,before:"sample:"+seq+":b",after:status?"sample:"+seq+":a":"",sample:true}));
 
 /* Drawn example photos, so samples take no storage */
 const art={};
@@ -87,25 +87,25 @@ const byNum=(a,b)=>a.year-b.year||a.seq-b.seq;
 
 function sorted(){
   const q=$("q").value.trim().toLowerCase(),f=$("filter").value,digits=q.replace(/\D/g,"");
-  const key={num:()=>0,phone:o=>o.phone,size:o=>{const [w,h]=o.size==="Custom"?[o.cw,o.ch]:o.size.split("×");return w*h},cost:o=>+o.cost,received:o=>o.received,given:o=>o.given||"9999",status:o=>o.status}[state.sort];
-  return state.orders.filter(o=>(f===""||o.status==f)&&(!q||o.id.includes(q)||o.phone.toLowerCase().includes(q)||(/^[\d\s()+-]+$/.test(q)&&digits.length>2&&o.phone.replace(/\D/g,"").includes(digits))||o.notes.toLowerCase().includes(q)))
+  const key={num:()=>0,phone:o=>o.phone,name:o=>o.name.toLowerCase()||"\uffff",size:o=>{const [w,h]=o.size==="Custom"?[o.cw,o.ch]:o.size.split("×");return w*h},cost:o=>+o.cost,received:o=>o.received,given:o=>o.given||"9999",status:o=>o.status}[state.sort];
+  return state.orders.filter(o=>(f===""||o.status==f)&&(!q||o.id.includes(q)||o.name.toLowerCase().includes(q)||o.phone.toLowerCase().includes(q)||(/^[\d\s()+-]+$/.test(q)&&digits.length>2&&o.phone.replace(/\D/g,"").includes(digits))||o.notes.toLowerCase().includes(q)))
     .sort((a,b)=>{const x=key(a),y=key(b);return ((x>y)-(x<y)||byNum(a,b))*state.dir});
 }
 
-const COLS=[["num","Order #"],["","Before / After"],["phone","Phone"],["size","Size"],["cost","Cost"],["received","Received"],["given","Given"],["status","Status"]];
+const COLS=[["num","Order #"],["","Before / After"],["name","Customer"],["phone","Phone"],["size","Size"],["cost","Cost"],["received","Received"],["given","Given"],["status","Status"]];
 let shownIds="";
 function renderList(){
   const year=Math.max(2027,new Date().getFullYear()),yr=state.orders.filter(o=>o.year===year);
   const count=s=>state.orders.filter(o=>o.status===s).length;
   const stats=[[yr.length,`Total orders in ${year}`,""],[count(1),"In progress","1"],[count(2),"Ready for pickup","2"],[money(yr.reduce((t,o)=>t+(+o.cost||0),0)),`Total revenue ${year}`,""]];
   const html=stats.map(([v,l,f])=>`<button class="stat" data-filter="${f}"><b>${esc(v)}</b><span>${l}</span></button>`).join("");
-  if($("stats").dataset.h!==html){$("stats").innerHTML=html;$("stats").dataset.h=html}
+  if($("stats").dataset.h!==html){$("stats").innerHTML=html;$("stats").dataset.h=html;countUp()}
   $("thead").innerHTML="<tr>"+COLS.map(([k,l])=>k?`<th aria-sort="${state.sort===k?(state.dir>0?"ascending":"descending"):"none"}"><button data-sort="${k}">${l}${state.sort===k?(state.dir>0?" ▲":" ▼"):""}</button></th>`:`<th><span>${l}</span></th>`).join("")+"</tr>";
   const list=sorted(),ids=list.map(o=>o.id).join(),animate=ids!==shownIds;shownIds=ids;
-  $("rows").innerHTML=list.map((o,i)=>`<tr data-id="${esc(o.id)}" style="${animate?`animation-delay:${Math.min(i,12)*40}ms`:"animation:none"}">
+  $("rows").innerHTML=list.map((o,i)=>`<tr data-id="${esc(o.id)}" style="${animate?`animation-delay:${Math.min(i,12)*90}ms`:"animation:none"}">
   <td data-l="Order #"><a class="num" href="#order-${esc(o.id)}">${esc(o.id)}</a></td>
   <td data-l="Before / After"><span class="thumbs">${thumb(o.before,"Before")}${thumb(o.after,"After")}</span></td>
-  <td data-l="Phone">${tel(o.phone)}</td><td data-l="Size">${esc(sizeText(o))}</td><td data-l="Cost">${esc(money(o.cost))}</td>
+  <td data-l="Customer"><b>${esc(o.name)||"—"}</b></td><td data-l="Phone">${tel(o.phone)}</td><td data-l="Size">${esc(sizeText(o))}</td><td data-l="Cost">${esc(money(o.cost))}</td>
   <td data-l="Received">${nice(o.received)}</td><td data-l="Given">${nice(o.given)}</td><td data-l="Status">${pill(o.status)}</td></tr>`).join("");
   $("empty").hidden=list.length>0;
   $("empty").innerHTML=state.orders.length?"No orders match. Clear the search or choose another status.":'No orders yet. Press "+ New order" to log the first one.';
@@ -118,6 +118,7 @@ function renderDetail(id){
   const sig=JSON.stringify([o,state.view,state.cur]);if(el.dataset.sig===sig)return;el.dataset.sig=sig;
   const b=src(o.before),a=src(o.after),both=b&&a;
   const fig=(u,l)=>`<figure>${u?`<img src="${esc(u)}" alt="${l} photo">`:`No ${l.toLowerCase()} photo yet`}<span class="tag" style="left:10px">${l}</span></figure>`;
+  const sweep=el.dataset.id!==id||!el.dataset.shown;el.dataset.id=id;
   el.innerHTML=`<div class="detail-head"><button class="btn" data-go="">← Orders</button><h2>${esc(o.id)}</h2>${pill(o.status)}
    ${o.status<3?`<button class="btn" data-next="${esc(o.id)}">Mark ${STATUS[o.status+1]}</button>`:""}
    <button class="btn primary" data-edit="${esc(o.id)}">Edit order</button><button class="btn" data-del="${esc(o.id)}">Delete</button></div>
@@ -125,15 +126,18 @@ function renderDetail(id){
     ${both?`<div class="seg"><button class="btn small" data-view="slider" aria-pressed="${state.view==="slider"}">Slider</button><button class="btn small" data-view="side" aria-pressed="${state.view==="side"}">Side by side</button></div>`:""}
     ${both&&state.view==="slider"?`<div class="compare"><img src="${esc(b)}" alt="Unedited photo"><img class="after" src="${esc(a)}" alt="Edited photo"><div class="bar"></div><span class="tag" style="left:10px">Before</span><span class="tag" style="right:10px">After</span><input type="range" min="0" max="100" value="50" aria-label="Drag to compare before and after"></div>`:`<div class="side">${fig(b,"Before")}${fig(a,"After")}</div>`}
   </div><div class="panel">
-    <dl><dt>Phone</dt><dd>${tel(o.phone)}</dd><dt>Service</dt><dd>${esc(o.service)}</dd><dt>Size</dt><dd>${esc(sizeText(o))}</dd><dt>Cost</dt><dd>${esc(money(o.cost))}</dd><dt>Received</dt><dd>${nice(o.received)}</dd><dt>Given</dt><dd>${nice(o.given)}</dd></dl>
+    <dl><dt>Customer</dt><dd>${esc(o.name)||"—"}</dd><dt>Phone</dt><dd>${tel(o.phone)}</dd><dt>Service</dt><dd>${esc(o.service)}</dd><dt>Size</dt><dd>${esc(sizeText(o))}</dd><dt>Cost</dt><dd>${esc(money(o.cost))}</dd><dt>Received</dt><dd>${nice(o.received)}</dd><dt>Given</dt><dd>${nice(o.given)}</dd></dl>
     <h3 style="margin-top:16px">Notes</h3><p class="notes">${esc(o.notes)||"None"}</p></div></div>`;
+  if(sweep)sweepCompare();
 }
 
 function route(){
   const h=location.hash.slice(1),m=h.match(/^order-(\d{4}-\d+)$/),app=h==="appearance";
   $("v-orders").hidden=!!m||app;$("v-detail").hidden=!m;$("v-appearance").hidden=!app;
   $("nav-orders").setAttribute("aria-current",app?"false":"page");$("nav-appearance").setAttribute("aria-current",app?"page":"false");
+  moveInk();
   if(!state.ready)return;
+  if(h!==lastRoute){lastRoute=h;shownIds="";$("v-detail").dataset.sig="";$("stats").dataset.h=""}
   if(m)renderDetail(m[1]);else if(!app)renderList();
 }
 const go=h=>{if(location.hash.slice(1)===h)route();else location.hash=h};
@@ -141,8 +145,46 @@ let toastT;
 function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),3500)}
 const why=e=>typeof e==="string"?e:(e?.message||"Something went wrong. Try again.");
 
+/* ---------- motion ---------- */
+let lastRoute=null,sweepRun=0;
+const full=()=>look.motion==="full";
+function countUp(){
+  if(!full())return;
+  for(const el of document.querySelectorAll(".stat b")){
+    const text=el.textContent,m=text.match(/^(\D*)([\d,]+(?:\.\d+)?)$/);if(!m)continue;
+    const end=+m[2].replace(/,/g,""),dec=(m[2].split(".")[1]||"").length,t0=performance.now();
+    const step=t=>{const p=Math.min(1,(t-t0)/900);el.textContent=p<1?m[1]+(end*(1-(1-p)**3)).toLocaleString(undefined,{minimumFractionDigits:dec,maximumFractionDigits:dec}):text;if(p<1)requestAnimationFrame(step)};
+    requestAnimationFrame(step);
+  }
+}
+/* the before/after divider sweeps across once when an order opens */
+function sweepCompare(){
+  const box=document.querySelector(".compare"),run=++sweepRun;$("v-detail").dataset.shown="1";
+  if(!box||!full())return;
+  const range=box.querySelector("input"),t0=performance.now();let touched=false;
+  range.addEventListener("pointerdown",()=>touched=true);range.addEventListener("keydown",()=>touched=true);
+  const step=t=>{if(touched||run!==sweepRun||!box.isConnected)return;const p=Math.min(1,Math.max(0,(t-t0-250)/1600)),v=p<1?50+45*Math.sin(p*Math.PI*2)*(1-p*.35):50;box.style.setProperty("--pos",v+"%");range.value=v;if(p<1)requestAnimationFrame(step)};
+  requestAnimationFrame(step);
+}
+/* sliding marker under the current tab */
+function moveInk(){
+  const on=document.querySelector('nav [aria-current="page"]'),ink=$("ink");if(!on)return;
+  ink.style.width=on.offsetWidth+"px";ink.style.transform=`translateX(${on.offsetLeft}px)`;
+}
+addEventListener("resize",moveInk);document.fonts.ready.then(moveInk);
+document.addEventListener("pointerdown",e=>{
+  const b=e.target.closest(".btn,.stat,nav button");if(!b||!full())return;
+  const r=b.getBoundingClientRect(),dot=document.createElement("span"),d=Math.max(r.width,r.height)*2;
+  dot.className="ripple";dot.style.cssText=`width:${d}px;height:${d}px;left:${e.clientX-r.left-d/2}px;top:${e.clientY-r.top-d/2}px`;
+  b.append(dot);setTimeout(()=>dot.remove(),650);
+});
+function closeForm(){
+  const d=$("form");if(look.motion==="off"){d.close();return}
+  d.classList.add("closing");setTimeout(()=>{d.close();d.classList.remove("closing")},220);
+}
+
 /* ---------- form ---------- */
-const FIELDS=["phone","service","size","cw","ch","cost","status","received","given","notes"];
+const FIELDS=["name","phone","service","size","cw","ch","cost","status","received","given","notes"];
 const pending={before:null,after:null};
 let editing=null,busy=false;
 $("size").innerHTML=SIZES.concat("Custom").map(s=>`<option>${s}</option>`).join("");
@@ -181,7 +223,7 @@ async function takeFile(k,file){
 function openForm(id){
   if(!state.ready)return;
   editing=id?state.orders.find(o=>o.id===id):null;
-  const o=editing||{phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),given:"",notes:""};
+  const o=editing||{name:"",phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),given:"",notes:""};
   FIELDS.forEach(f=>$(f).value=o[f]);
   for(const k of ["before","after"]){pending[k]=o[k]?{ref:o[k]}:null;drawZone(k)}
   $("ftitle").textContent=editing?"Edit order "+editing.id:"New order";
@@ -193,8 +235,8 @@ $("phone").oninput=e=>{if(e.inputType!=="deleteContentBackward")e.target.value=f
 $("size").onchange=()=>$("custom").hidden=$("size").value!=="Custom";
 $("status").onchange=()=>{if($("status").value==="3"){$("given").value||=today()}else $("given").value=""};
 $("given").onchange=()=>{if($("given").value)$("status").value="3";else if($("status").value==="3")$("status").value="2"};
-$("cancel").onclick=()=>{if(!busy)$("form").close()};
-$("form").oncancel=e=>{if(busy)e.preventDefault()};
+$("cancel").onclick=()=>{if(!busy)closeForm()};
+$("form").oncancel=e=>{e.preventDefault();if(!busy)closeForm()};
 $("f").onsubmit=async e=>{
   e.preventDefault();if(busy)return;
   const v=Object.fromEntries(FIELDS.map(f=>[f,$(f).value.trim()]));
@@ -219,7 +261,7 @@ $("f").onsubmit=async e=>{
       id=await store.create(o);
     }
     if(old)for(const k of ["before","after"])if(old[k]&&old[k]!==o[k])store.drop(old[k]);
-    $("form").close();toast(old?`Order ${id} updated`:`Order ${id} saved`);go("order-"+id);
+    closeForm();toast(old?`Order ${id} updated`:`Order ${id} saved`);go("order-"+id);
   }catch(err){fail(why(err))}
   finally{busy=false;$("save").disabled=false;$("save").textContent="Save order"}
 };
@@ -266,7 +308,7 @@ $("currency").onchange=async()=>{try{await store.currency($("currency").value.tr
 addEventListener("hashchange",route);
 
 /* ---------- appearance (this device) ---------- */
-const look={theme:"auto",accent:"#b3261e",dim:55,bg:null};
+const look={motion:"full",theme:"auto",accent:"#b3261e",dim:55,bg:null};
 const PRESETS={"Safelight red":"#b3261e","Cyan print":"#006d8f","Fixer green":"#1d6f4a","Ink blue":"#2846b5","Plum":"#7b2d7b","Amber":"#c77700","Graphite":"#3d4852"};
 let bgURL="";
 function applyLook(){
@@ -282,10 +324,12 @@ function applyLook(){
   document.body.classList.toggle("has-bg",!!bgURL);
   $("themes").innerHTML=["auto","light","dark"].map(t=>`<button class="btn small" data-theme-pick="${t}" aria-pressed="${look.theme===t}">${t[0].toUpperCase()+t.slice(1)}</button>`).join("");
   $("swatches").innerHTML=Object.entries(PRESETS).map(([n,c])=>`<button class="sw" data-accent="${c}" style="background:${c}" aria-label="${n}" title="${n}" aria-pressed="${look.accent===c}"></button>`).join("")+`<input type="color" id="pick" value="${look.accent}" aria-label="Custom colour">`;
+  r.dataset.motion=look.motion;
+  $("motions").innerHTML=[["full","Full"],["calm","Calm"],["off","Off"]].map(([v,l])=>`<button class="btn small" data-motion-pick="${v}" aria-pressed="${look.motion===v}">${l}</button>`).join("");
   $("dim").value=look.dim;$("match").disabled=$("nobg").disabled=!look.bg;
 }
 async function saveLook(){applyLook();try{await kv("look",{...look})}catch{toast("This browser could not keep that setting.")}}
-$("v-appearance").addEventListener("click",e=>{const d=e.target.dataset;if(d.themePick){look.theme=d.themePick;saveLook()}if(d.accent){look.accent=d.accent;saveLook()}});
+$("v-appearance").addEventListener("click",e=>{const d=e.target.dataset;if(d.motionPick){look.motion=d.motionPick;saveLook()}if(d.themePick){look.theme=d.themePick;saveLook()}if(d.accent){look.accent=d.accent;saveLook()}});
 $("v-appearance").addEventListener("change",e=>{if(e.target.id==="pick"){look.accent=e.target.value;saveLook()}});
 $("dim").oninput=()=>{look.dim=+$("dim").value;document.documentElement.style.setProperty("--dim",look.dim/100)};
 $("dim").onchange=saveLook;
@@ -303,7 +347,7 @@ $("match").onclick=async()=>{
 /* ---------- export, backup, updates ---------- */
 $("csv").onclick=async()=>{
   const cell=v=>{let t=String(v??"");if(/^[=+\-@\t]/.test(t))t="'"+t;return `"${t.replace(/"/g,'""')}"`};
-  const rows=[["Order","Phone","Service","Size","Cost","Received","Given","Status","Notes"],...[...state.orders].sort(byNum).map(o=>[o.id,o.phone,o.service,sizeText(o),o.cost,o.received,o.given,STATUS[o.status],o.notes])];
+  const rows=[["Order","Name","Phone","Service","Size","Cost","Received","Given","Status","Notes"],...[...state.orders].sort(byNum).map(o=>[o.id,o.name,o.phone,o.service,sizeText(o),o.cost,o.received,o.given,STATUS[o.status],o.notes])];
   try{if(await invoke("export_csv",{name:`orders-${today()}.csv`,text:"\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")}))toast("CSV saved")}catch(e){toast(why(e))}
 };
 $("backup").onclick=async()=>{try{const p=await invoke("backup");if(p)toast("Backup saved to "+p)}catch(e){toast(why(e))}};
@@ -327,7 +371,7 @@ $("later").onclick=()=>$("updatebar").hidden=true;
 /* ---------- start ---------- */
 function notice(t){$("notice").textContent=t;$("notice").hidden=!t}
 function receive(list,cur){
-  state.orders=list.filter(o=>o&&Number.isInteger(o.seq)).map(o=>({...o,phone:String(o.phone??""),notes:String(o.notes??""),size:String(o.size??""),status:[0,1,2,3].includes(o.status)?o.status:0}));
+  state.orders=list.filter(o=>o&&Number.isInteger(o.seq)).map(o=>({...o,phone:String(o.phone??""),name:String(o.name||(o.sample&&SAMPLES[o.seq-1]?.name)||""),notes:String(o.notes??""),size:String(o.size??""),status:[0,1,2,3].includes(o.status)?o.status:0}));
   state.cur=cur;state.ready=true;
   if(document.activeElement!==$("currency"))$("currency").value=cur;
   route();
@@ -338,7 +382,7 @@ async function start(){
   try{
     store=await diskStore();store.watch(receive);
     $("version").textContent="Version "+await window.__TAURI__.app.getVersion();
-    setTimeout(()=>$("loader").classList.add("done"),500);
+    setTimeout(()=>{$("loader").classList.add("done");lastRoute=null;route()},look.motion==="full"?1800:300);
     checkUpdate();setInterval(checkUpdate,4*3600e3);
   }catch(e){$("loader").classList.add("done");$("new").disabled=true;notice("Your orders could not be opened, so nothing has been changed. "+why(e))}
 }
