@@ -187,6 +187,19 @@ function closeForm(){
 const FIELDS=["name","phone","service","size","cw","ch","cost","status","received","given","notes"];
 const pending={before:null,after:null};
 let editing=null,busy=false;
+const CUSTOMERS=["Horizon - POS","Horizon - Valpark","Horizon - South","Horizon - Tobago"];
+$("who").innerHTML='<option value="">Choose a customer</option>'+CUSTOMERS.map(c=>`<option>${c}</option>`).join("")+'<option value="custom">Custom name…</option>';
+/* #name always holds what gets saved; the box only shows for a custom name */
+function showName(){
+  const n=$("name").value;
+  $("who").value=CUSTOMERS.includes(n)?n:n?"custom":"";
+  $("name").hidden=$("who").value!=="custom";
+}
+$("who").onchange=()=>{
+  const custom=$("who").value==="custom";
+  $("name").value=custom?"":$("who").value;$("name").hidden=!custom;
+  if(custom)$("name").focus();
+};
 $("size").innerHTML=SIZES.concat("Custom").map(s=>`<option>${s}</option>`).join("");
 $("status").innerHTML=STATUS.map((s,i)=>`<option value="${i}">${s}</option>`).join("");
 $("filter").innerHTML='<option value="">All statuses</option>'+STATUS.map((s,i)=>`<option value="${i}">${s}</option>`).join("");
@@ -225,11 +238,13 @@ function openForm(id){
   editing=id?state.orders.find(o=>o.id===id):null;
   const o=editing||{name:"",phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),given:"",notes:""};
   FIELDS.forEach(f=>$(f).value=o[f]);
+  showName();
   for(const k of ["before","after"]){pending[k]=o[k]?{ref:o[k]}:null;drawZone(k)}
   $("ftitle").textContent=editing?"Edit order "+editing.id:"New order";
   $("fnum").textContent=editing?"The order number can't be changed.":"The order number is assigned when you save, based on the year received.";
   $("costl").textContent=`Cost (${state.cur})`;$("custom").hidden=o.size!=="Custom";$("ferr").hidden=true;
   $("form").showModal();
+  $("form").scrollTop=0;
 }
 $("phone").oninput=e=>{if(e.inputType!=="deleteContentBackward")e.target.value=formatPhone(e.target.value)};
 $("size").onchange=()=>$("custom").hidden=$("size").value!=="Custom";
@@ -241,6 +256,7 @@ $("f").onsubmit=async e=>{
   e.preventDefault();if(busy)return;
   const v=Object.fromEntries(FIELDS.map(f=>[f,$(f).value.trim()]));
   const fail=m=>{$("ferr").textContent=m;$("ferr").hidden=false};
+  if($("who").value==="custom"&&!v.name)return fail("Type the customer's name, or pick one from the list.");
   if(v.phone.replace(/\D/g,"").length<7)return fail("Enter a telephone number with at least 7 digits.");
   if(v.size==="Custom"&&!(v.cw>0&&v.ch>0))return fail("Enter both the custom width and height.");
   if(v.cost===""||!(+v.cost>=0))return fail("Enter the cost (0 or more).");

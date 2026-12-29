@@ -58,7 +58,7 @@
     <h2 id="ftitle">New order</h2>
     <p id="fnum" style="margin:6px 0 0;color:var(--muted)"></p>
     <div class="grid">
-      <div><label for="name">Customer name</label><input id="name" maxlength="80" autocomplete="off" placeholder="First and last name"></div>
+      <div><label for="who">Customer name</label><select id="who"></select><input id="name" maxlength="80" autocomplete="off" placeholder="Type the customer's name" aria-label="Custom customer name" style="margin-top:8px" hidden></div>
       <div><label for="phone">Customer telephone</label><input id="phone" type="tel" inputmode="tel" autocomplete="off" placeholder="(555) 123-4567"></div>
       <div><label for="service">Service type</label><select id="service"><option>Photo Printing</option><option>Photo Restoration</option><option>Print + Restoration</option></select></div>
       <div><label for="size">Photo size (inches)</label><select id="size"></select></div>
