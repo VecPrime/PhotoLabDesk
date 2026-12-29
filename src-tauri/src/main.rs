@@ -129,6 +129,38 @@ async fn backup(app: AppHandle) -> R<Option<String>> {
     Ok(Some(to.display().to_string()))
 }
 
+#[derive(serde::Deserialize)]
+struct Copy_ { name: String, label: String }
+
+/// A folder per order with readable file names, for printing or handing over.
+/// It is a copy: the app's own photos are never moved.
+fn fill_order_folder(photos: &Path, folder: &Path, files: &[Copy_]) -> R<()> {
+    if folder.exists() {
+        // Only remove files this function made, so anything staff added stays.
+        for entry in fs::read_dir(folder).map_err(err)?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("before-") || name.starts_with("after-") {
+                fs::remove_file(entry.path()).map_err(err)?;
+            }
+        }
+    }
+    fs::create_dir_all(folder).map_err(err)?;
+    for file in files {
+        let name = safe(&file.name)?;
+        let label = safe(&file.label)?;
+        let ext = name.rsplit('.').next().unwrap_or("jpg");
+        fs::copy(photos.join(name), folder.join(format!("{label}.{ext}"))).map_err(err)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn order_folder(app: AppHandle, id: String, files: Vec<Copy_>) -> R<()> {
+    let folder = app.path().picture_dir().map_err(err)?.join("Photo Lab Desk").join(safe(&id)?);
+    fill_order_folder(&root(&app)?.join("photos"), &folder, &files)?;
+    app.opener().open_path(folder.display().to_string(), None::<&str>).map_err(err)
+}
+
 #[tauri::command]
 fn open_folder(app: AppHandle) -> R<()> {
     app.opener().open_path(root(&app)?.display().to_string(), None::<&str>).map_err(err)
@@ -154,7 +186,7 @@ fn main() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![load, save, save_photo, save_thumb, delete_photo, export_csv, backup, open_folder, call])
+        .invoke_handler(tauri::generate_handler![load, save, save_photo, save_thumb, delete_photo, order_folder, export_csv, backup, open_folder, call])
         .run(tauri::generate_context!())
         .expect("failed to start Photo Lab Desk");
 }
@@ -169,5 +201,23 @@ mod tests {
         assert!(safe("../orders.json").is_err());
         assert!(safe("a/b.jpg").is_err());
         assert!(safe("").is_err());
+    }
+
+    #[test]
+    fn order_folder_holds_every_photo_and_keeps_staff_files() {
+        let tmp = std::env::temp_dir().join(format!("pld-{}", std::process::id()));
+        let (photos, folder) = (tmp.join("photos"), tmp.join("2027-001"));
+        fs::create_dir_all(&photos).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(photos.join("p1.jpg"), "one").unwrap();
+        fs::write(photos.join("p2.png"), "two").unwrap();
+        fs::write(folder.join("before-9.jpg"), "old").unwrap();
+        fs::write(folder.join("artwork.psd"), "mine").unwrap();
+        let files = [Copy_ { name: "p1.jpg".into(), label: "before-1".into() }, Copy_ { name: "p2.png".into(), label: "before-2".into() }];
+        fill_order_folder(&photos, &folder, &files).unwrap();
+        let mut names: Vec<_> = fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["artwork.psd", "before-1.jpg", "before-2.png"]);
+        fs::remove_dir_all(tmp).unwrap();
     }
 }

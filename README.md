@@ -1,41 +1,88 @@
 <div align="center">
 
-<img src="docs/icon.png" width="120" alt="Photo Lab Desk icon">
+<img src="docs/icon.png" width="128" alt="Photo Lab Desk icon">
 
 # Photo Lab Desk
 
-**Order tracking for photo printing and restoration.**
+### Every print and restoration job, numbered, pictured and tracked.
 
-![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-2563eb)
-![Tauri](https://img.shields.io/badge/Tauri-v2-24c8db)
-![Updates](https://img.shields.io/badge/updates-automatic-16a34a)
+[![Latest release](https://img.shields.io/github/v/release/VecPrime/PhotoLabDesk?style=for-the-badge&label=version&color=b3261e)](https://github.com/VecPrime/PhotoLabDesk/releases/latest)
+![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-2563eb?style=for-the-badge)
+![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%20v2-24c8db?style=for-the-badge&logo=tauri&logoColor=white)
+![Auto update](https://img.shields.io/badge/updates-automatic-16a34a?style=for-the-badge)
 
-[**Download the latest installer**](https://github.com/VecPrime/PhotoLabDesk/releases/latest)
+## [⬇️ Download for Windows](https://github.com/VecPrime/PhotoLabDesk/releases/latest)
 
-<img src="docs/dashboard.png" width="820" alt="Orders dashboard with example orders">
+<img src="docs/dashboard.png" width="860" alt="Orders dashboard showing five example orders">
 
 </div>
 
-## What it does
+---
 
-| | |
+## ✨ Highlights
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 🔢 Orders that number themselves
+`2027-001`, `2027-002` and on, listed in strict order. Numbers are never reused.
+
+### 🖼️ Before and after
+Several photos per order. Compare each pair with a slider or side by side.
+
+### 📁 A folder for every order
+One click opens the order's photos with tidy file names, ready to print or hand over.
+
+</td>
+<td width="50%" valign="top">
+
+### 📋 Status at a glance
+Received → In Progress → Ready for Pickup → Given/Completed.
+
+### 🔎 Find anything
+Search by order number, customer, phone or notes. Sort any column.
+
+### 💾 Yours, on your PC
+Full-size photos, a daily copy of the order list, one-click backup and CSV export.
+
+</td>
+</tr>
+</table>
+
+## 🔍 Compare before you hand it over
+
+<div align="center">
+<img src="docs/compare.png" width="860" alt="Order page with a before and after slider">
+</div>
+
+## 🎨 Make it yours
+
+Light or dark, preset or custom button colours, your own picture or GIF as the background, and animations set to Full, Calm or Off.
+
+<div align="center">
+<img src="docs/appearance.png" width="860" alt="Appearance settings in dark mode">
+</div>
+
+## 🚀 Install
+
+1. Download `PhotoLabDesk_x.y.z_x64-setup.exe` from [Releases](https://github.com/VecPrime/PhotoLabDesk/releases/latest).
+2. Run it. If Windows SmartScreen appears, choose **More info**, then **Run anyway** (the installer isn't code-signed).
+3. That's it. The app checks for updates when it opens and every four hours.
+
+## 🔒 Your data
+
+| What | Where |
 |---|---|
-| 🔢 **Numbered orders** | 2027-001, 2027-002 and on, assigned automatically |
-| 🖼️ **Before and after** | Drag in both photos, compare with a slider or side by side |
-| 📋 **Status tracking** | Received, In Progress, Ready for Pickup, Given/Completed |
-| 🔎 **Find anything** | Search by order number, phone or notes |
-| 💾 **Stays on your PC** | Full-size photos, daily copy of the order list, one-click backup |
-| 🎨 **Your look** | Light or dark, any button colour, your own picture or GIF |
+| Orders, photos, daily copies | `%APPDATA%\com.vecprime.photolabdesk` |
+| Order photo folders | `Pictures\Photo Lab Desk` |
 
-## Install
+Records stay on your PC and are never part of this repository. The daily copy covers the order list only, so use **Appearance → Back up everything** to protect photos.
 
-1. Download `PhotoLabDesk_x.y.z_x64-setup.exe` from Releases and run it.
-2. If Windows SmartScreen appears, choose **More info**, then **Run anyway**. The installer isn't code-signed.
+---
 
-The app checks for updates when it opens and every four hours.
+<div align="center">
 
-## Your data
+Building or releasing? See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-Records live in `%APPDATA%\com.vecprime.photolabdesk`. Nothing is uploaded. Customer records are never part of this repository.
-
-Building and releasing: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
+</div>
