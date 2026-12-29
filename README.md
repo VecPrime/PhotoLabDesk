@@ -6,7 +6,7 @@
 
 ### Every print and restoration job, numbered, pictured and tracked.
 
-[![Latest release](https://img.shields.io/github/v/release/VecPrime/PhotoLabDesk?style=for-the-badge&label=version&color=b3261e)](https://github.com/VecPrime/PhotoLabDesk/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/VecPrime/PhotoLabDesk?style=for-the-badge&label=version&color=38bdf8)](https://github.com/VecPrime/PhotoLabDesk/releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-2563eb?style=for-the-badge)
 ![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%20v2-24c8db?style=for-the-badge&logo=tauri&logoColor=white)
 ![Auto update](https://img.shields.io/badge/updates-automatic-16a34a?style=for-the-badge)
@@ -38,7 +38,7 @@ One click opens the order's photos with tidy file names, ready to print or hand 
 <td width="50%" valign="top">
 
 ### 📋 Status at a glance
-Received → In Progress → Ready for Pickup → Given/Completed.
+Received → In Progress → Ready for Pickup → Given/Completed, moved on with one click.
 
 ### 🔎 Find anything
 Search by order number, customer, phone or notes. Sort any column.
@@ -58,7 +58,7 @@ Full-size photos, a daily copy of the order list, one-click backup and CSV expor
 
 ## 🎨 Make it yours
 
-Light or dark, preset or custom button colours, your own picture or GIF as the background, and animations set to Full, Calm or Off.
+Six colour presets or any two colours of your own, dark or light, your own picture or GIF behind glass panels, adjustable blur, shade, corners and text size, plus switches for animations, colour glows and the drifting background.
 
 <div align="center">
 <img src="docs/appearance.png" width="860" alt="Appearance settings in dark mode">

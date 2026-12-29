@@ -1,82 +1,114 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark" data-motion="on">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <title>Photo Lab Desk</title>
+<!-- painted before the stylesheet arrives, so nothing is ever white -->
+<style>html{background:#0a0c16}</style>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="bgimg"></div><div id="bgdim"></div>
-<div id="loader" role="status"><div class="print"><i></i></div><h2>Developing your orders…</h2><div class="load"><i></i></div></div>
-<header>
-  <h1>Photo lab order desk</h1>
-  <nav aria-label="Sections"><button id="nav-orders" data-go="">Orders</button><button id="nav-appearance" data-go="appearance">Appearance</button><span id="ink"></span></nav>
-  <button class="btn primary" id="new">+ New order</button>
-</header>
-<main>
-  <div id="notice" class="banner" hidden></div>
-  <div id="updatebar" class="banner" hidden><b id="uptext"></b><span><button class="btn small" id="later">Later</button> <button class="btn small primary" id="upnow">Update now</button></span></div>
+<div id="backdrop" aria-hidden="true"><div id="picture"></div><div id="shade"></div><div id="ambient"></div></div>
 
-  <section id="v-orders" class="view">
-    <div class="stats" id="stats"></div>
-    <div id="samplebar" class="banner" hidden><span>2027-001 to 2027-005 are <b>example orders</b>. Saving your first real 2027 order removes them, so it becomes 2027-001.</span><button class="btn small" id="clearSamples">Remove examples now</button></div>
-    <div class="tools">
-      <input id="q" type="search" placeholder="Search order number, name, phone or notes" aria-label="Search orders">
-      <select id="filter" aria-label="Filter by status"></select>
-      <select id="sortm" aria-label="Sort orders">
-        <option value="num:1">Order number, first to last</option><option value="num:-1">Order number, last to first</option>
-        <option value="name:1">Customer name</option><option value="received:1">Date received</option><option value="given:1">Date given</option><option value="cost:-1">Cost, high to low</option><option value="status:1">Status</option>
-      </select>
-      <button class="btn" id="csv">Export CSV</button>
-    </div>
-    <div class="panel tablewrap"><table><thead id="thead"></thead><tbody id="rows"></tbody></table><div id="empty" class="empty" hidden></div></div>
-  </section>
+<div id="splash" role="status" data-tauri-drag-region>
+  <svg viewBox="0 0 100 100" fill="none" stroke="url(#g)" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse"><stop offset="0" class="g1"/><stop offset="1" class="g2"/></linearGradient></defs>
+    <rect class="draw" x="12" y="12" width="76" height="76" rx="18" stroke-width="7" pathLength="1"/>
+    <path class="draw later" d="M24 70 L42 48 L54 61 L64 51 L77 70 Z M66 33 m-7 0 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0" stroke-width="4.5" pathLength="1"/>
+  </svg>
+  <h1>Photo Lab Desk</h1>
+  <p>Developing your orders…</p>
+  <div class="bar"><i></i></div>
+</div>
 
-  <section id="v-detail" class="view" hidden></section>
+<div id="app">
+  <header class="glass topbar" data-tauri-drag-region>
+    <span class="mark" data-ic="aperture"></span>
+    <span class="brand" data-tauri-drag-region>Photo Lab Desk</span>
+    <nav id="nav" class="seg" aria-label="Sections">
+      <span class="thumbpill"></span>
+      <button type="button" data-go="" data-ic="orders">Orders</button>
+      <button type="button" data-go="appearance" data-ic="palette">Appearance</button>
+    </nav>
+    <div class="spacer" data-tauri-drag-region></div>
+    <button type="button" class="btn primary" id="new" data-ic="plus">New order</button>
+    <button type="button" class="btn square" id="flip" aria-label="Light or dark"></button>
+    <span class="divider"></span>
+    <button type="button" class="win" id="w-min" aria-label="Minimize" data-ic="min"></button>
+    <button type="button" class="win" id="w-max" aria-label="Maximize" data-ic="max"></button>
+    <button type="button" class="win close" id="w-close" aria-label="Close" data-ic="x"></button>
+  </header>
 
-  <section id="v-appearance" class="view" hidden>
-    <div class="settings">
-      <div class="panel"><h3>Animations</h3><div class="seg" id="motions"></div></div>
-      <div class="panel"><h3>Theme</h3><div class="seg" id="themes"></div></div>
-      <div class="panel"><h3>Button colour</h3><div class="swatches" id="swatches"></div></div>
-      <div class="panel"><h3>Background picture or GIF</h3>
-        <input type="file" id="bgfile" accept="image/*" aria-label="Choose background picture or GIF">
-        <label for="dim" style="margin-top:12px">Soften background</label><input type="range" id="dim" min="0" max="90">
-        <div class="actions" style="justify-content:flex-start"><button class="btn" id="match">Match buttons to picture</button><button class="btn" id="nobg">Remove picture</button></div>
+  <div id="notice" class="glass banner warn" hidden></div>
+  <div id="updatebar" class="glass banner" hidden><b id="uptext"></b><span class="row"><button type="button" class="btn" id="later">Later</button><button type="button" class="btn primary" id="upnow">Update now</button></span></div>
+
+  <main id="main">
+    <section id="v-orders" class="view">
+      <div class="stats" id="stats"></div>
+      <div id="samplebar" class="glass banner" hidden><span>2027-001 to 2027-005 are <b>example orders</b>. Saving your first real 2027 order removes them, so it becomes 2027-001.</span><button type="button" class="btn" id="clearSamples">Remove examples</button></div>
+      <div class="glass panel list">
+        <div class="tools">
+          <label class="search"><span data-ic="search"></span><input id="q" type="search" placeholder="Search number, name, phone or notes" aria-label="Search orders"></label>
+          <div class="chips" id="filters" role="group" aria-label="Filter by status"></div>
+          <div class="spacer"></div>
+          <button type="button" class="btn square" id="csv" aria-label="Export CSV" title="Export CSV" data-ic="download"></button>
+        </div>
+        <div class="cols" id="cols"></div>
+        <div id="rows"></div>
+        <div id="empty" class="empty" hidden></div>
       </div>
-      <div class="panel"><h3>Shop</h3><label for="currency">Currency symbol</label><input id="currency" maxlength="5" style="max-width:120px"></div>
-      <div class="panel"><h3>Your records</h3><p>Orders and photos are saved on this PC. A dated copy of the order list is kept each day. Back up to a USB stick or another drive to protect the photos too.</p><div class="seg"><button class="btn primary" id="backup">Back up everything</button><button class="btn" id="folder">Open data folder</button></div></div>
-      <div class="panel"><h3>Updates</h3><p id="version"></p><button class="btn" id="check">Check for updates</button></div>
-      <p>Theme, colour and background are saved on this PC.</p>
-    </div>
-  </section>
-</main>
+    </section>
 
-<dialog id="form" aria-labelledby="ftitle">
-  <form id="f" novalidate>
-    <h2 id="ftitle">New order</h2>
-    <p id="fnum" style="margin:6px 0 0;color:var(--muted)"></p>
-    <div class="grid">
-      <div><label for="who">Customer name</label><select id="who"></select><input id="name" maxlength="80" autocomplete="off" placeholder="Type the customer's name" aria-label="Custom customer name" style="margin-top:8px" hidden></div>
-      <div><label for="phone">Customer telephone</label><input id="phone" type="tel" inputmode="tel" autocomplete="off" placeholder="(555) 123-4567"></div>
-      <div><label for="service">Service type</label><select id="service"><option>Photo Printing</option><option>Photo Restoration</option><option>Print + Restoration</option></select></div>
-      <div><label for="size">Photo size (inches)</label><select id="size"></select></div>
-      <div id="custom" hidden><label for="cw">Custom width × height (inches)</label><div style="display:flex;gap:8px"><input id="cw" type="number" min="0.1" step="0.1" placeholder="Width" aria-label="Custom width"><input id="ch" type="number" min="0.1" step="0.1" placeholder="Height" aria-label="Custom height"></div></div>
-      <div><label for="cost" id="costl">Cost</label><input id="cost" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></div>
-      <div><label for="status">Status</label><select id="status"></select></div>
-      <div><label for="received">Date received</label><input id="received" type="date"></div>
-      <div><label for="given">Date given (blank while in progress)</label><input id="given" type="date"></div>
-      <div class="full"><label for="notes">Data / notes</label><textarea id="notes" rows="4" maxlength="5000" placeholder="Restoration details, glossy or matte, framing, customer requests"></textarea></div>
-      <div class="full pair"><div id="dz-before"></div><div id="dz-after"></div></div>
+    <section id="v-detail" class="view" hidden></section>
+
+    <section id="v-appearance" class="view" hidden></section>
+  </main>
+</div>
+
+<div id="form" class="overlay" hidden>
+  <form id="f" class="sheet" role="dialog" aria-modal="true" aria-labelledby="ftitle" novalidate>
+    <header><div><h2 id="ftitle">New order</h2><p id="fnum" class="muted"></p></div><button type="button" class="btn square" id="fclose" aria-label="Close" data-ic="x"></button></header>
+    <div class="body">
+      <h3 data-ic="user">Customer</h3>
+      <div class="grid">
+        <label><span>Customer name</span><select id="who" class="field"></select><input id="name" class="field" maxlength="80" autocomplete="off" placeholder="Type the customer's name" aria-label="Custom customer name" hidden></label>
+        <label><span>Telephone</span><input id="phone" class="field" type="tel" inputmode="tel" autocomplete="off" placeholder="(868) 123-4567"></label>
+      </div>
+      <h3 data-ic="wrench">Job</h3>
+      <div class="grid three">
+        <label><span>Service type</span><select id="service" class="field"><option>Photo Printing</option><option>Photo Restoration</option><option>Print + Restoration</option></select></label>
+        <label><span>Photo size (inches)</span><select id="size" class="field"></select></label>
+        <label><span id="costl">Cost</span><input id="cost" class="field" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></label>
+      </div>
+      <div class="grid" id="custom" hidden>
+        <label><span>Width (inches)</span><input id="cw" class="field" type="number" min="0.1" step="0.1"></label>
+        <label><span>Height (inches)</span><input id="ch" class="field" type="number" min="0.1" step="0.1"></label>
+      </div>
+      <div class="grid three">
+        <label><span>Status</span><select id="status" class="field"></select></label>
+        <label><span>Date received</span><input id="received" class="field" type="date"></label>
+        <label><span>Date given</span><input id="given" class="field" type="date"></label>
+      </div>
+      <h3 data-ic="image">Photos and artwork</h3>
+      <div class="grid photos"><div id="dz-before"></div><div id="dz-after"></div></div>
+      <h3 data-ic="note">Notes</h3>
+      <textarea id="notes" class="field" rows="4" maxlength="5000" placeholder="Restoration details, glossy or matte, framing, customer requests" aria-label="Data and notes"></textarea>
     </div>
-    <p class="err" id="ferr" role="alert" hidden></p>
-    <div class="actions"><button type="button" class="btn" id="cancel">Cancel</button><button class="btn primary" id="save">Save order</button></div>
+    <footer><p class="err" id="ferr" role="alert"></p><button type="button" class="btn" id="cancel">Cancel</button><button class="btn primary" id="save">Save order</button></footer>
   </form>
-</dialog>
-<dialog id="confirm"><p id="ctext"></p><div class="actions"><button class="btn" id="cno">Keep it</button><button class="btn primary" id="cyes">Delete</button></div></dialog>
-<div id="toast" role="status" aria-live="polite"></div>
+</div>
 
+<div id="confirm" class="overlay top" hidden>
+  <div class="sheet small" role="alertdialog" aria-modal="true" aria-labelledby="ctext">
+    <div class="body"><p id="ctext"></p></div>
+    <footer><button type="button" class="btn" id="cno">Keep it</button><button type="button" class="btn danger" id="cyes">Delete</button></footer>
+  </div>
+</div>
+
+<div id="toast" class="glass" role="status" aria-live="polite"></div>
+<script src="icons.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

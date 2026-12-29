@@ -13,9 +13,14 @@
         "title": "Photo Lab Desk",
         "width": 1280,
         "height": 840,
-        "minWidth": 420,
-        "minHeight": 600,
-        "dragDropEnabled": false
+        "minWidth": 940,
+        "minHeight": 580,
+        "dragDropEnabled": false,
+        "label": "main",
+        "decorations": false,
+        "visible": false,
+        "backgroundColor": "#0a0c16",
+        "center": true
       }
     ],
     "security": {

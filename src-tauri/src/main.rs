@@ -186,6 +186,16 @@ fn main() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // The page shows the window once it has painted; this covers the case where it never does.
+        .setup(|app| {
+            if let Some(w) = app.get_webview_window("main") {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let _ = w.show();
+                });
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![load, save, save_photo, save_thumb, delete_photo, order_folder, export_csv, backup, open_folder, call])
         .run(tauri::generate_context!())
         .expect("failed to start Photo Lab Desk");

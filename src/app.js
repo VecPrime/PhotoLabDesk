@@ -76,77 +76,123 @@ async function diskStore(){
 }
 
 /* ---------- state and rendering ---------- */
-const state={orders:[],cur:"TT$",ready:false,sort:"num",dir:1,view:"slider"};
+const state={orders:[],cur:"TT$",ready:false,sort:"num",dir:1,filter:"",view:"slider"};
 let store;
 const money=n=>state.cur+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const sizeText=o=>o.size==="Custom"?`${o.cw}×${o.ch} (custom)`:o.size;
 const pill=s=>`<span class="pill s${+s||0}">${STATUS[+s||0]}</span>`;
-const tel=p=>p?`<span class="phone"><a href="#" data-call="${esc(p.replace(/[^\d+]/g,""))}">📞 ${esc(p)}</a><button type="button" class="btn small" data-copy="${esc(p)}">Copy</button></span>`:"—";
-const thumb=(refs,label)=>src(refs[0],true)?`<span class="thumb"><img src="${esc(src(refs[0],true))}" alt="${label}" loading="lazy">${refs.length>1?`<b>+${refs.length-1}</b>`:""}</span>`:`<span class="thumb">${label}</span>`;
+const dial=p=>esc(p.replace(/[^\d+]/g,""));
+const phoneLine=p=>p?`<a href="#" data-call="${dial(p)}" title="Call">${esc(p)}</a><button type="button" class="mini" data-copy="${esc(p)}" aria-label="Copy number" title="Copy number">${icon("copy")}</button>`:"—";
 /* orders saved before 1.3.0 held one photo as a string */
 const list_=v=>(Array.isArray(v)?v:[v]).filter(r=>typeof r==="string"&&r);
 const byNum=(a,b)=>a.year-b.year||a.seq-b.seq;
+/* moves the sliding pill of a segmented control */
+function seg(el,at){
+  const buttons=[...el.querySelectorAll("button")];
+  el.style.setProperty("--n",buttons.length);el.style.setProperty("--at",at);
+  buttons.forEach((b,i)=>b.setAttribute("aria-pressed",i===at));
+}
 
 function sorted(){
-  const q=$("q").value.trim().toLowerCase(),f=$("filter").value,digits=q.replace(/\D/g,"");
-  const key={num:()=>0,phone:o=>o.phone,name:o=>o.name.toLowerCase()||"\uffff",size:o=>{const [w,h]=o.size==="Custom"?[o.cw,o.ch]:o.size.split("×");return w*h},cost:o=>+o.cost,received:o=>o.received,given:o=>o.given||"9999",status:o=>o.status}[state.sort];
+  const q=$("q").value.trim().toLowerCase(),f=state.filter,digits=q.replace(/\D/g,"");
+  const key={num:()=>0,name:o=>o.name.toLowerCase()||"\uffff",size:o=>{const [w,h]=o.size==="Custom"?[o.cw,o.ch]:o.size.split("×");return w*h},cost:o=>+o.cost,received:o=>o.received,status:o=>o.status}[state.sort];
   return state.orders.filter(o=>(f===""||o.status==f)&&(!q||o.id.includes(q)||o.name.toLowerCase().includes(q)||o.phone.toLowerCase().includes(q)||(/^[\d\s()+-]+$/.test(q)&&digits.length>2&&o.phone.replace(/\D/g,"").includes(digits))||o.notes.toLowerCase().includes(q)))
     .sort((a,b)=>{const x=key(a),y=key(b);return ((x>y)-(x<y)||byNum(a,b))*state.dir});
 }
 
-const COLS=[["num","Order #"],["","Before / After"],["name","Customer"],["phone","Phone"],["size","Size"],["cost","Cost"],["received","Received"],["given","Given"],["status","Status"]];
-let shownIds="";
-function renderList(){
+function renderStats(){
   const year=Math.max(2027,new Date().getFullYear()),yr=state.orders.filter(o=>o.year===year);
   const count=s=>state.orders.filter(o=>o.status===s).length;
-  const stats=[[yr.length,`Total orders in ${year}`,""],[count(1),"In progress","1"],[count(2),"Ready for pickup","2"],[money(yr.reduce((t,o)=>t+(+o.cost||0),0)),`Total revenue ${year}`,""]];
-  const html=stats.map(([v,l,f])=>`<button class="stat" data-filter="${f}"><b>${esc(v)}</b><span>${l}</span></button>`).join("");
-  if($("stats").dataset.h!==html){$("stats").innerHTML=html;$("stats").dataset.h=html;countUp()}
-  $("thead").innerHTML="<tr>"+COLS.map(([k,l])=>k?`<th aria-sort="${state.sort===k?(state.dir>0?"ascending":"descending"):"none"}"><button data-sort="${k}">${l}${state.sort===k?(state.dir>0?" ▲":" ▼"):""}</button></th>`:`<th><span>${l}</span></th>`).join("")+"</tr>";
+  const revenue=yr.reduce((t,o)=>t+(+o.cost||0),0);
+  const stats=[
+    ["Total orders",yr.length,`received in ${year}`,"inbox","var(--accent)",""],
+    ["In progress",count(1),"being worked on","clock","var(--prog)","1"],
+    ["Ready for pickup",count(2),"waiting for collection","bag","var(--ready)","2"],
+    ["Revenue",money(revenue),`from ${year} orders`,"money","var(--accent2)",""]];
+  const html=stats.map(([l,v,s,ic,tone,f],i)=>`<button type="button" class="glass stat" style="--tone:${tone};--n:${i}" data-filter="${f}"><span class="label">${l}</span><span class="chip">${icon(ic)}</span><b>${esc(v)}</b><small>${s}</small></button>`).join("");
+  const el=$("stats");
+  if(el.dataset.h===html)return;
+  const entering=!el.dataset.h;
+  el.innerHTML=html;el.dataset.h=html;
+  if(entering)for(const c of el.children)c.classList.add("rise");
+  countUp();
+}
+
+const COLS=[["num","Order"],["","Photos"],["name","Customer"],["size","Job"],["cost","Cost"],["received","Received"],["status","Status"],["",""]];
+const shot_=(refs,label)=>{const u=src(refs[0],true);return u?`<span class="shot" title="${label}"><img src="${esc(u)}" alt="${label}" loading="lazy">${refs.length>1?`<b>+${refs.length-1}</b>`:""}</span>`:`<span class="shot none" title="No ${label.toLowerCase()} photo">${icon("image")}</span>`};
+let shownIds="";
+function renderList(){
+  renderStats();
+  const names=["All","Received","In progress","Ready","Completed"];
+  $("filters").innerHTML=names.map((n,i)=>{const v=i?String(i-1):"",c=i?state.orders.filter(o=>o.status===i-1).length:state.orders.length;return `<button type="button" data-filter="${v}" aria-pressed="${state.filter===v}">${n}<em>${c}</em></button>`}).join("");
+  $("cols").innerHTML=COLS.map(([k,l])=>{const cls=k==="received"?' class="c-date"':"";return k?`<span${cls}><button type="button" data-sort="${k}" class="${state.sort===k?"on":""}">${l}${state.sort===k?(state.dir>0?" ↑":" ↓"):""}</button></span>`:`<span>${l}</span>`}).join("");
   const list=sorted(),ids=list.map(o=>o.id).join(),animate=ids!==shownIds;shownIds=ids;
-  $("rows").innerHTML=list.map((o,i)=>`<tr data-id="${esc(o.id)}" style="${animate?`animation-delay:${Math.min(i,12)*90}ms`:"animation:none"}">
-  <td data-l="Order #"><a class="num" href="#order-${esc(o.id)}">${esc(o.id)}</a></td>
-  <td data-l="Before / After"><span class="thumbs">${thumb(o.before,"Before")}${thumb(o.after,"After")}</span></td>
-  <td data-l="Customer"><b>${esc(o.name)||"—"}</b></td><td data-l="Phone">${tel(o.phone)}</td><td data-l="Size">${esc(sizeText(o))}</td><td data-l="Cost">${esc(money(o.cost))}</td>
-  <td data-l="Received">${nice(o.received)}</td><td data-l="Given">${nice(o.given)}</td><td data-l="Status">${pill(o.status)}</td></tr>`).join("");
+  $("rows").innerHTML=list.map((o,i)=>`<div class="order${animate?" rise":""}" style="--n:${Math.min(i,12)+1}" data-id="${esc(o.id)}" tabindex="0" role="link" aria-label="Order ${esc(o.id)}, ${esc(o.name)}">
+    <div><span class="no">${esc(o.id)}</span></div>
+    <div class="stack">${shot_(o.before,"Before")}${shot_(o.after,"After")}</div>
+    <div><span class="top">${esc(o.name)||"—"}</span><span class="sub">${phoneLine(o.phone)}</span></div>
+    <div><span class="top">${esc(sizeText(o))}</span><span class="sub">${esc(o.service)}</span></div>
+    <div><span class="top">${esc(money(o.cost))}</span></div>
+    <div class="c-date"><span class="top">${nice(o.received)}</span><span class="sub">${o.given?"Given "+nice(o.given):"Not given yet"}</span></div>
+    <div>${pill(o.status)}</div>
+    <div class="go">${icon("chev")}</div></div>`).join("");
   $("empty").hidden=list.length>0;
-  $("empty").innerHTML=state.orders.length?"No orders match. Clear the search or choose another status.":'No orders yet. Press "+ New order" to log the first one.';
+  $("empty").innerHTML=icon(state.orders.length?"search":"inbox")+`<p>${state.orders.length?"No orders match. Clear the search or choose another status.":"No orders yet. Press New order to log the first one."}</p>`;
   $("samplebar").hidden=!state.orders.some(o=>o.sample);
 }
 
 let shot=0;
+const fact=(ic,label,value,extra="")=>`<div><span class="ic">${icon(ic)}</span><div><small>${label}</small><strong>${value}</strong></div><span class="row">${extra}</span></div>`;
 function renderDetail(id){
   const o=state.orders.find(a=>a.id===id),el=$("v-detail");
-  if(!o){el.innerHTML=`<div class="panel empty">Order ${esc(id)} is not here. <button class="btn" data-go="">Back to orders</button></div>`;return}
+  if(!o){el.innerHTML=`<div class="glass panel empty">${icon("search")}<p>Order ${esc(id)} is not here.</p><button type="button" class="btn" data-go="">Back to orders</button></div>`;el.dataset.sig="";return}
   if(el.dataset.id!==id)shot=0;
   const count=Math.max(o.before.length,o.after.length,1);shot=Math.min(shot,count-1);
-  const sig=JSON.stringify([o,state.view,state.cur,shot]);if(el.dataset.sig===sig)return;el.dataset.sig=sig;
+  const sig=JSON.stringify([o,state.view,state.cur,shot]);if(el.dataset.sig===sig)return;
+  const entering=!el.dataset.sig||el.dataset.id!==id;el.dataset.sig=sig;el.dataset.id=id;
   const b=src(o.before[shot]),a=src(o.after[shot]),both=b&&a;
-  const fig=(u,l)=>`<figure>${u?`<img src="${esc(u)}" alt="${l} photo">`:`No ${l.toLowerCase()} photo yet`}<span class="tag" style="left:10px">${l}</span></figure>`;
-  const strip=count>1?`<div class="strip" role="group" aria-label="Photos in this order">${Array.from({length:count},(_,i)=>{const u=src(o.before[i]||o.after[i],true);return `<button data-shot="${i}" aria-pressed="${i===shot}" aria-label="Photo ${i+1} of ${count}"><img src="${esc(u)}" alt=""><span>${i+1}</span></button>`}).join("")}</div>`:"";
+  const fig=(u,l)=>`<figure>${u?`<img class="develop" src="${esc(u)}" alt="${l} photo">`:`No ${l.toLowerCase()} photo yet`}<span class="tag">${l}</span></figure>`;
+  const strip=count>1?`<div class="strip" role="group" aria-label="Photos in this order">${Array.from({length:count},(_,i)=>{const u=src(o.before[i]||o.after[i],true);return `<button type="button" data-shot="${i}" aria-pressed="${i===shot}" aria-label="Photo ${i+1} of ${count}"><img src="${esc(u)}" alt=""><span>${i+1}</span></button>`}).join("")}</div>`:"";
   const hasFiles=[...o.before,...o.after].some(r=>!r.startsWith("sample:"));
-  const sweep=el.dataset.id!==id||!el.dataset.shown;el.dataset.id=id;
-  el.innerHTML=`<div class="detail-head"><button class="btn" data-go="">← Orders</button><h2>${esc(o.id)}</h2>${pill(o.status)}
-   ${o.status<3?`<button class="btn" data-next="${esc(o.id)}">Mark ${STATUS[o.status+1]}</button>`:""}
-   ${hasFiles?`<button class="btn" data-folder="${esc(o.id)}">Open photo folder</button>`:""}<button class="btn primary" data-edit="${esc(o.id)}">Edit order</button><button class="btn" data-del="${esc(o.id)}">Delete</button></div>
-  <div class="detail"><div class="panel">
-    ${both?`<div class="seg"><button class="btn small" data-view="slider" aria-pressed="${state.view==="slider"}">Slider</button><button class="btn small" data-view="side" aria-pressed="${state.view==="side"}">Side by side</button></div>`:""}
-    ${both&&state.view==="slider"?`<div class="compare"><img src="${esc(b)}" alt="Unedited photo"><img class="after" src="${esc(a)}" alt="Edited photo"><div class="bar"></div><span class="tag" style="left:10px">Before</span><span class="tag" style="right:10px">After</span><input type="range" min="0" max="100" value="50" aria-label="Drag to compare before and after"></div>`:`<div class="side">${fig(b,"Before")}${fig(a,"After")}</div>`}
+  const rise=n=>entering?`rise" style="--n:${n}`:"";
+  el.innerHTML=`<div class="glass head ${rise(0)}"><button type="button" class="btn square" data-go="" aria-label="Back to orders" title="Back to orders">${icon("back")}</button><h2>${esc(o.id)}</h2>${pill(o.status)}<div class="spacer"></div>
+    ${o.status<3?`<button type="button" class="btn primary" data-next="${esc(o.id)}">${icon("check")}Mark ${STATUS[o.status+1]}</button>`:""}
+    ${hasFiles?`<button type="button" class="btn" data-folder="${esc(o.id)}">${icon("folder")}Open photo folder</button>`:""}
+    <button type="button" class="btn" data-edit="${esc(o.id)}">${icon("edit")}Edit order</button><button type="button" class="btn square" data-del="${esc(o.id)}" aria-label="Delete order" title="Delete order">${icon("trash")}</button></div>
+  <div class="glass steps ${rise(1)}" role="group" aria-label="Order status">${STATUS.map((s,i)=>`<button type="button" data-status="${i}" class="${i===o.status?"now":i<o.status?"past":""}" aria-pressed="${i===o.status}"><i>${i<o.status?icon("check"):i+1}</i>${s}</button>`).join("")}</div>
+  <div class="detail"><div class="glass panel viewer${count>1?" many":""} ${rise(2)}">
+    ${both?`<div class="seg" id="viewseg"><span class="thumbpill"></span><button type="button" data-view="slider">${icon("slider")}Slider</button><button type="button" data-view="side">${icon("columns")}Side by side</button></div>`:""}
+    ${both&&state.view==="slider"?`<div class="compare"><img class="develop" src="${esc(b)}" alt="Unedited photo"><img class="after develop" src="${esc(a)}" alt="Edited photo"><div class="line"></div><div class="knob">${icon("slider")}</div><span class="tag">Before</span><span class="tag right">After</span><input type="range" min="0" max="100" value="50" aria-label="Drag to compare before and after"></div>`:`<div class="side">${fig(b,"Before")}${fig(a,"After")}</div>`}
     ${strip}
-  </div><div class="panel">
-    <dl><dt>Customer</dt><dd>${esc(o.name)||"—"}</dd><dt>Phone</dt><dd>${tel(o.phone)}</dd><dt>Service</dt><dd>${esc(o.service)}</dd><dt>Size</dt><dd>${esc(sizeText(o))}</dd><dt>Cost</dt><dd>${esc(money(o.cost))}</dd><dt>Received</dt><dd>${nice(o.received)}</dd><dt>Given</dt><dd>${nice(o.given)}</dd></dl>
-    <h3 style="margin-top:16px">Notes</h3><p class="notes">${esc(o.notes)||"None"}</p></div></div>`;
-  if(sweep)sweepCompare();
+  </div><div class="aside">
+    <div class="glass panel facts ${rise(3)}">
+      ${fact("user","Customer",esc(o.name)||"—")}
+      ${fact("phone","Telephone",esc(o.phone)||"—",o.phone?`<button type="button" class="btn square" data-call="${dial(o.phone)}" aria-label="Call" title="Call">${icon("phone")}</button><button type="button" class="btn square" data-copy="${esc(o.phone)}" aria-label="Copy number" title="Copy number">${icon("copy")}</button>`:"")}
+    </div>
+    <div class="glass panel facts ${rise(4)}">
+      ${fact("money","Cost",`<span class="price">${esc(money(o.cost))}</span>`)}
+      ${fact("wrench","Service",esc(o.service))}
+      ${fact("ruler","Photo size",esc(sizeText(o)))}
+      ${fact("calendar","Received",nice(o.received))}
+      ${fact("bag","Given",nice(o.given))}
+    </div>
+    <div class="glass panel ${rise(5)}">${fact("note","Notes",`<span class="notes">${esc(o.notes)||"None"}</span>`).replace("<div>",'<div class="facts"><div>')}</div></div>
+  </div></div>`;
+  if(both)seg($("viewseg"),state.view==="side"?1:0);
+  if(entering&&both&&state.view==="slider")sweepCompare();
 }
 
 function route(){
   const h=location.hash.slice(1),m=h.match(/^order-(\d{4}-\d+)$/),app=h==="appearance";
   $("v-orders").hidden=!!m||app;$("v-detail").hidden=!m;$("v-appearance").hidden=!app;
-  $("nav-orders").setAttribute("aria-current",app?"false":"page");$("nav-appearance").setAttribute("aria-current",app?"page":"false");
-  moveInk();
-  if(!state.ready)return;
-  if(h!==lastRoute){lastRoute=h;shownIds="";$("v-detail").dataset.sig="";$("stats").dataset.h=""}
-  if(m)renderDetail(m[1]);else if(!app)renderList();
+  seg($("nav"),app?1:0);
+  if(!booted)return;
+  if(h!==lastRoute){
+    lastRoute=h;shownIds="";$("v-detail").dataset.sig="";$("stats").dataset.h="";$("main").scrollTop=0;
+    if(app)showAppearance();
+  }
+  if(app||!state.ready)return;
+  if(m)renderDetail(m[1]);else renderList();
 }
 const go=h=>{if(location.hash.slice(1)===h)route();else location.hash=h};
 let toastT;
@@ -154,10 +200,9 @@ function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show")
 const why=e=>typeof e==="string"?e:(e?.message||"Something went wrong. Try again.");
 
 /* ---------- motion ---------- */
-let lastRoute=null,sweepRun=0;
-const full=()=>look.motion==="full";
+let lastRoute=null,sweepRun=0,booted=false;
 function countUp(){
-  if(!full())return;
+  if(!look.animations)return;
   for(const el of document.querySelectorAll(".stat b")){
     const text=el.textContent,m=text.match(/^(\D*)([\d,]+(?:\.\d+)?)$/);if(!m)continue;
     const end=+m[2].replace(/,/g,""),dec=(m[2].split(".")[1]||"").length,t0=performance.now();
@@ -167,29 +212,41 @@ function countUp(){
 }
 /* the before/after divider sweeps across once when an order opens */
 function sweepCompare(){
-  const box=document.querySelector(".compare"),run=++sweepRun;$("v-detail").dataset.shown="1";
-  if(!box||!full())return;
+  const box=document.querySelector(".compare"),run=++sweepRun;
+  if(!box||!look.animations)return;
   const range=box.querySelector("input"),t0=performance.now();let touched=false;
   range.addEventListener("pointerdown",()=>touched=true);range.addEventListener("keydown",()=>touched=true);
   const step=t=>{if(touched||run!==sweepRun||!box.isConnected)return;const p=Math.min(1,Math.max(0,(t-t0-250)/1600)),v=p<1?50+45*Math.sin(p*Math.PI*2)*(1-p*.35):50;box.style.setProperty("--pos",v+"%");range.value=v;if(p<1)requestAnimationFrame(step)};
   requestAnimationFrame(step);
 }
-/* sliding marker under the current tab */
-function moveInk(){
-  const on=document.querySelector('nav [aria-current="page"]'),ink=$("ink");if(!on)return;
-  ink.style.width=on.offsetWidth+"px";ink.style.transform=`translateX(${on.offsetLeft}px)`;
-}
-addEventListener("resize",moveInk);document.fonts.ready.then(moveInk);
 document.addEventListener("pointerdown",e=>{
-  const b=e.target.closest(".btn,.stat,nav button");if(!b||!full())return;
+  const b=e.target.closest(".btn,.stat,.seg button,.chips button,.steps button");if(!b||!look.animations)return;
   const r=b.getBoundingClientRect(),dot=document.createElement("span"),d=Math.max(r.width,r.height)*2;
   dot.className="ripple";dot.style.cssText=`width:${d}px;height:${d}px;left:${e.clientX-r.left-d/2}px;top:${e.clientY-r.top-d/2}px`;
   b.append(dot);setTimeout(()=>dot.remove(),650);
 });
-function closeForm(){
-  const d=$("form");if(look.motion==="off"){d.close();return}
-  d.classList.add("closing");setTimeout(()=>{d.close();d.classList.remove("closing")},220);
+
+/* ---------- overlays ---------- */
+let lastFocus=null;
+function lock(){
+  const open=!$("form").hidden||!$("confirm").hidden;
+  $("main").inert=open;$("nav").inert=open;$("new").inert=open;
+  $("form").inert=!$("confirm").hidden;
 }
+function closeForm(){$("form").hidden=true;lock();lastFocus?.focus?.()}
+function confirmBox(text){
+  return new Promise(ok=>{
+    const d=$("confirm"),done=v=>{d.hidden=true;lock();ok(v)};
+    $("ctext").textContent=text;$("cyes").onclick=()=>done(true);$("cno").onclick=()=>done(false);
+    d.hidden=false;lock();$("cno").focus();
+  });
+}
+addEventListener("keydown",e=>{
+  if(e.key==="Escape"){
+    if(!$("confirm").hidden)$("cno").click();
+    else if(!$("form").hidden&&!busy)closeForm();
+  }else if(e.key==="Enter"&&e.target.matches?.(".order"))go("order-"+e.target.dataset.id);
+});
 
 /* ---------- form ---------- */
 const FIELDS=["name","phone","service","size","cw","ch","cost","status","received","given","notes"];
@@ -210,7 +267,6 @@ $("who").onchange=()=>{
 };
 $("size").innerHTML=SIZES.concat("Custom").map(s=>`<option>${s}</option>`).join("");
 $("status").innerHTML=STATUS.map((s,i)=>`<option value="${i}">${s}</option>`).join("");
-$("filter").innerHTML='<option value="">All statuses</option>'+STATUS.map((s,i)=>`<option value="${i}">${s}</option>`).join("");
 
 function formatPhone(v){
   if(v.trim().startsWith("+"))return v.replace(/[^\d+ ()-]/g,"").slice(0,22);
@@ -222,8 +278,8 @@ function formatPhone(v){
 }
 function drawZone(k){
   const title=k==="before"?"Unedited photos (before)":"Edited photos (after)",items=pending[k];
-  $("dz-"+k).innerHTML=`<label class="drop${items.length?" has":""}" data-zone="${k}"><input type="file" id="file-${k}" accept="image/*" multiple aria-label="${title}"><span><b>${title}</b><br>${items.length?"Add more":"Drop images here or click to choose"}</span></label>
-  <div class="picks">${items.map((p,i)=>`<span class="pick"><img src="${esc(p.url||src(p.ref,true))}" alt="${title} ${i+1}"><i>${i+1}</i><button type="button" data-clear="${k}" data-i="${i}" aria-label="Remove ${k} photo ${i+1}">×</button></span>`).join("")}</div>`;
+  $("dz-"+k).innerHTML=`<label class="drop" data-zone="${k}"><input type="file" id="file-${k}" accept="image/*" multiple aria-label="${title}">${icon("upload")}<b>${title}</b><small>${items.length?"Add more":"Drop images here or click to choose"}</small></label>
+  <div class="picks">${items.map((p,i)=>`<span class="pick"><img src="${esc(p.url||src(p.ref,true))}" alt="${title} ${i+1}"><i>${i+1}</i><button type="button" data-clear="${k}" data-i="${i}" aria-label="Remove ${k} photo ${i+1}">${icon("x")}</button></span>`).join("")}</div>`;
 }
 const TYPES={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","image/bmp":"bmp"};
 /* the original file is kept at full size; the list uses a small copy */
@@ -246,7 +302,7 @@ async function takeFiles(k,files){
   if(skipped)toast(`${skipped} file${skipped>1?"s were":" was"} skipped. Use JPEG, PNG, WebP, GIF or BMP images.`);
 }
 function openForm(id){
-  if(!state.ready)return;
+  if(!state.ready||!$("form").hidden)return;
   editing=id?state.orders.find(o=>o.id===id):null;
   const o=editing||{name:"",phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),given:"",notes:""};
   FIELDS.forEach(f=>$(f).value=o[f]);
@@ -254,27 +310,29 @@ function openForm(id){
   for(const k of ["before","after"]){pending[k]=(o[k]||[]).map(ref=>({ref}));drawZone(k)}
   $("ftitle").textContent=editing?"Edit order "+editing.id:"New order";
   $("fnum").textContent=editing?"The order number can't be changed.":"The order number is assigned when you save, based on the year received.";
-  $("costl").textContent=`Cost (${state.cur})`;$("custom").hidden=o.size!=="Custom";$("ferr").hidden=true;
-  $("form").showModal();
-  $("form").scrollTop=0;
+  $("costl").textContent=`Cost (${state.cur})`;$("custom").hidden=o.size!=="Custom";$("ferr").textContent="";
+  lastFocus=document.activeElement;
+  $("form").hidden=false;lock();
+  document.querySelector("#form .body").scrollTop=0;
+  $("who").focus({preventScroll:true});
 }
 $("phone").oninput=e=>{if(e.inputType!=="deleteContentBackward")e.target.value=formatPhone(e.target.value)};
 $("size").onchange=()=>$("custom").hidden=$("size").value!=="Custom";
 $("status").onchange=()=>{if($("status").value==="3"){$("given").value||=today()}else $("given").value=""};
 $("given").onchange=()=>{if($("given").value)$("status").value="3";else if($("status").value==="3")$("status").value="2"};
-$("cancel").onclick=()=>{if(!busy)closeForm()};
-$("form").oncancel=e=>{e.preventDefault();if(!busy)closeForm()};
+$("f").addEventListener("input",()=>$("ferr").textContent="");
+$("cancel").onclick=$("fclose").onclick=()=>{if(!busy)closeForm()};
 $("f").onsubmit=async e=>{
   e.preventDefault();if(busy)return;
   const v=Object.fromEntries(FIELDS.map(f=>[f,$(f).value.trim()]));
-  const fail=m=>{$("ferr").textContent=m;$("ferr").hidden=false};
+  const fail=m=>{$("ferr").textContent=m};
   if($("who").value==="custom"&&!v.name)return fail("Type the customer's name, or pick one from the list.");
   if(v.phone.replace(/\D/g,"").length<7)return fail("Enter a telephone number with at least 7 digits.");
   if(v.size==="Custom"&&!(v.cw>0&&v.ch>0))return fail("Enter both the custom width and height.");
   if(v.cost===""||!(+v.cost>=0))return fail("Enter the cost (0 or more).");
   if(!v.received)return fail("Choose the date received.");
   if(v.given&&v.given<v.received)return fail("Date given can't be earlier than date received.");
-  busy=true;$("save").disabled=true;$("save").textContent="Saving…";$("ferr").hidden=true;
+  busy=true;$("save").disabled=true;$("save").textContent="Saving…";fail("");
   const uploaded=[];
   try{
     const o={...v,cost:Math.round(+v.cost*100)/100,status:+v.status,sample:false,updatedAt:Date.now()};
@@ -287,9 +345,7 @@ $("f").onsubmit=async e=>{
     }
     const old=editing;let id;
     if(old){id=old.id;await store.update(id,{...o,year:old.year,seq:old.seq})}
-    else{
-      id=await store.create(o);
-    }
+    else id=await store.create(o);
     if(old)for(const k of ["before","after"])for(const ref of old[k])if(!o[k].includes(ref))store.drop(ref);
     closeForm();toast(old?`Order ${id} updated`:`Order ${id} saved`);go("order-"+id);
   }catch(err){fail(why(err))}
@@ -297,22 +353,28 @@ $("f").onsubmit=async e=>{
 };
 
 /* ---------- events ---------- */
-function confirmBox(text){
-  return new Promise(ok=>{const d=$("confirm");$("ctext").textContent=text;d.returnValue="";
-    $("cyes").onclick=()=>d.close("y");$("cno").onclick=()=>d.close();d.onclose=()=>ok(d.returnValue==="y");d.showModal()});
+async function setStatus(id,status){
+  const o=state.orders.find(a=>a.id===id);if(!o||o.status===status)return;
+  const {id:_,...rest}=o;
+  try{await store.update(id,{...rest,status,given:status===3?o.given||today():"",updatedAt:Date.now()});toast(`Order ${id}: ${STATUS[status]}`)}catch(err){toast(why(err))}
 }
 document.addEventListener("click",async e=>{
-  const t=e.target.closest("[data-go],[data-copy],[data-call],[data-sort],[data-filter],[data-edit],[data-del],[data-next],[data-view],[data-clear],[data-shot],[data-folder],tr[data-id]");
+  const t=e.target.closest("[data-go],[data-copy],[data-call],[data-sort],[data-filter],[data-edit],[data-del],[data-next],[data-status],[data-view],[data-clear],[data-shot],[data-folder],.order");
   if(!t)return;const d=t.dataset;
   if("go" in d)go(d.go);
   else if("copy" in d){try{await navigator.clipboard.writeText(d.copy);toast("Number copied")}catch{toast("Copy is blocked. Select the number instead.")}}
   else if("call" in d){e.preventDefault();try{await invoke("call",{number:d.call})}catch{toast("No calling app is set up on this PC.")}}
-  else if(d.sort){state.dir=state.sort===d.sort?-state.dir:1;state.sort=d.sort;$("sortm").value=state.sort+":"+state.dir;renderList()}
-  else if("filter" in d){$("filter").value=d.filter;renderList()}
+  else if(d.sort){state.dir=state.sort===d.sort?-state.dir:1;state.sort=d.sort;renderList()}
+  else if("filter" in d){state.filter=d.filter;renderList()}
   else if(d.edit)openForm(d.edit);
-  else if(d.view){state.view=d.view;route()}
-  else if(d.clear){pending[d.clear].splice(+d.i,1);drawZone(d.clear)}
+  else if(d.view){
+    state.view=d.view;
+    /* let the pill slide before the pictures are redrawn */
+    seg($("viewseg"),d.view==="side"?1:0);setTimeout(route,look.animations?220:0);
+  }
+  else if(d.clear){e.preventDefault();pending[d.clear].splice(+d.i,1);drawZone(d.clear)}
   else if("shot" in d){shot=+d.shot;route()}
+  else if(d.status!==undefined)setStatus($("v-detail").dataset.id,+d.status);
   else if(d.folder){
     const o=state.orders.find(a=>a.id===d.folder);if(!o)return;
     const files=["before","after"].flatMap(k=>o[k].map((name,i)=>({name,label:`${k}-${i+1}`})).filter(f=>!f.name.startsWith("sample:")));
@@ -323,10 +385,8 @@ document.addEventListener("click",async e=>{
     if(!o||!await confirmBox(`Delete order ${o.id} and its photos? This can't be undone. Its number won't be used again.`))return;
     try{await store.remove(o.id);[...o.before,...o.after].forEach(ref=>store.drop(ref));go("");toast(`Order ${o.id} deleted`)}catch(err){toast(why(err))}
   }else if(d.next){
-    const o=state.orders.find(a=>a.id===d.next);if(!o)return;
-    const {id,...rest}=o,status=o.status+1;t.disabled=true;
-    try{await store.update(id,{...rest,status,given:status===3?today():"",updatedAt:Date.now()});toast(`Order ${id}: ${STATUS[status]}`)}catch(err){t.disabled=false;toast(why(err))}
-  }else if(d.id&&!e.target.closest("a,button"))go("order-"+d.id);
+    const o=state.orders.find(a=>a.id===d.next);if(o)setStatus(o.id,o.status+1);
+  }else if(d.id)go("order-"+d.id);
 });
 document.addEventListener("input",e=>{if(e.target.closest(".compare"))e.target.parentNode.style.setProperty("--pos",e.target.value+"%")});
 document.addEventListener("change",e=>{const m=e.target.id.match(/^file-(before|after)$/);if(m)takeFiles(m[1],e.target.files)});
@@ -337,89 +397,221 @@ for(const ev of ["dragover","dragleave","drop"])document.addEventListener(ev,e=>
   if(ev==="drop")takeFiles(z.dataset.zone,e.dataTransfer.files);
 });
 $("new").onclick=()=>openForm();
-$("q").oninput=$("filter").onchange=()=>renderList();
-$("sortm").onchange=()=>{const [s,d]=$("sortm").value.split(":");state.sort=s;state.dir=+d;renderList()};
+$("q").oninput=()=>renderList();
 $("clearSamples").onclick=async()=>{try{for(const s of state.orders.filter(a=>a.sample))await store.remove(s.id);toast("Examples removed")}catch(err){toast(why(err))}};
-$("currency").onchange=async()=>{try{await store.currency($("currency").value.trim()||"$");toast("Currency saved")}catch(err){toast(why(err))}};
 addEventListener("hashchange",route);
 
 /* ---------- appearance (this device) ---------- */
-const look={motion:"full",theme:"auto",accent:"#b3261e",dim:55,bg:null};
-const PRESETS={"Safelight red":"#b3261e","Cyan print":"#006d8f","Fixer green":"#1d6f4a","Ink blue":"#2846b5","Plum":"#7b2d7b","Amber":"#c77700","Graphite":"#3d4852"};
-let bgURL="";
-function applyLook(){
-  const r=document.documentElement;
-  if(look.theme!=="auto")r.dataset.theme=look.theme;else delete r.dataset.theme;
-  const n=parseInt(look.accent.slice(1),16),lum=[n>>16,(n>>8)&255,n&255].map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4});
-  r.style.setProperty("--accent",look.accent);
-  r.style.setProperty("--on-accent",.2126*lum[0]+.7152*lum[1]+.0722*lum[2]>.18?"#000000":"#ffffff");
-  r.style.setProperty("--dim",look.dim/100);
-  if(bgURL)URL.revokeObjectURL(bgURL);
-  bgURL=look.bg?URL.createObjectURL(look.bg):"";
-  $("bgimg").style.backgroundImage=bgURL?`url("${bgURL}")`:"none";
-  document.body.classList.toggle("has-bg",!!bgURL);
-  $("themes").innerHTML=["auto","light","dark"].map(t=>`<button class="btn small" data-theme-pick="${t}" aria-pressed="${look.theme===t}">${t[0].toUpperCase()+t.slice(1)}</button>`).join("");
-  $("swatches").innerHTML=Object.entries(PRESETS).map(([n,c])=>`<button class="sw" data-accent="${c}" style="background:${c}" aria-label="${n}" title="${n}" aria-pressed="${look.accent===c}"></button>`).join("")+`<input type="color" id="pick" value="${look.accent}" aria-label="Custom colour">`;
-  r.dataset.motion=look.motion;
-  $("motions").innerHTML=[["full","Full"],["calm","Calm"],["off","Off"]].map(([v,l])=>`<button class="btn small" data-motion-pick="${v}" aria-pressed="${look.motion===v}">${l}</button>`).join("");
-  $("dim").value=look.dim;$("match").disabled=$("nobg").disabled=!look.bg;
+const defaultLook=()=>({v:2,theme:"dark",accent:"#38bdf8",accent2:"#8b5cf6",bgDark:"#0a0c16",bgLight:"#e9edf7",picture:null,dim:45,blur:8,panel:100,corners:16,size:100,glow:true,drift:true,animations:true});
+const look=defaultLook();
+const ACCENTS=[["Ocean","#38bdf8","#8b5cf6"],["Emerald","#34d399","#0ea5e9"],["Sunset","#fb923c","#ec4899"],["Rose","#fb7185","#a855f7"],["Gold","#fbbf24","#f97316"],["Graphite","#94a3b8","#64748b"]];
+const BACKGROUNDS={dark:["#0a0c16","#000000","#17102b","#0a1f1c","#210c14","#0b1a33","#1c1917"],light:["#e9edf7","#ffffff","#f1ebfb","#e6f5ee","#fcecef","#e3f1fb","#f6f1e7"]};
+/* settings from versions before 2.0 */
+function upgradeLook(old){
+  if(old.v===2)return old;
+  const next={animations:old.motion!=="off",theme:old.theme==="light"||old.theme==="dark"?old.theme:matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"};
+  if(old.accent&&old.accent!=="#b3261e")next.accent=next.accent2=old.accent;
+  if(old.bg){next.picture=old.bg;next.dim=old.dim??45;next.blur=0}
+  return next;
 }
-async function saveLook(){applyLook();try{await kv("look",{...look})}catch{toast("This browser could not keep that setting.")}}
-$("v-appearance").addEventListener("click",e=>{const d=e.target.dataset;if(d.motionPick){look.motion=d.motionPick;saveLook()}if(d.themePick){look.theme=d.themePick;saveLook()}if(d.accent){look.accent=d.accent;saveLook()}});
-$("v-appearance").addEventListener("change",e=>{if(e.target.id==="pick"){look.accent=e.target.value;saveLook()}});
-$("dim").oninput=()=>{look.dim=+$("dim").value;document.documentElement.style.setProperty("--dim",look.dim/100)};
-$("dim").onchange=saveLook;
-$("bgfile").onchange=()=>{const f=$("bgfile").files[0];if(!f)return;if(f.size>25e6)return toast("Choose a picture under 25 MB.");look.bg=f;saveLook()};
-$("nobg").onclick=()=>{look.bg=null;$("bgfile").value="";saveLook()};
-$("match").onclick=async()=>{
-  try{const img=await createImageBitmap(look.bg),c=document.createElement("canvas");c.width=c.height=32;const x=c.getContext("2d");x.drawImage(img,0,0,32,32);
-    const p=x.getImageData(0,0,32,32).data;let best=0,pick=null;
-    for(let i=0;i<p.length;i+=4){const hi=Math.max(p[i],p[i+1],p[i+2]),lo=Math.min(p[i],p[i+1],p[i+2]),score=(hi-lo)*(1-Math.abs(hi-150)/255);if(score>best){best=score;pick=[p[i],p[i+1],p[i+2]]}}
-    if(!pick)return toast("That picture has no strong colour to match.");
-    look.accent="#"+pick.map(v=>v.toString(16).padStart(2,"0")).join("");saveLook();
-  }catch{toast("Could not read colours from that picture.")}
-};
+function luminance(hex){
+  const [r,g,b]=[1,3,5].map(i=>{const c=parseInt(hex.slice(i,i+2),16)/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4});
+  return .2126*r+.7152*g+.0722*b;
+}
+let picURL="",picFor=null,zoomed=100;
+function applyLook(){
+  const root=document.documentElement;
+  root.dataset.theme=look.theme;root.dataset.motion=look.animations?"on":"off";
+  const vars={"--accent":look.accent,"--accent2":look.accent2,"--on-accent":(luminance(look.accent)+luminance(look.accent2))/2>.32?"#111827":"#ffffff",
+    "--halo":(luminance(look.accent)+luminance(look.accent2))/2>.32?"rgb(255 255 255/.6)":"rgb(0 0 0/.35)",
+    "--bg":look.theme==="dark"?look.bgDark:look.bgLight,"--panel-strength":look.panel/100,"--corner":look.corners+"px"};
+  for(const [k,v] of Object.entries(vars))root.style.setProperty(k,v);
+  if(picFor!==look.picture){
+    if(picURL)URL.revokeObjectURL(picURL);
+    picFor=look.picture;picURL=picFor?URL.createObjectURL(picFor):"";
+    $("picture").style.backgroundImage=picURL?`url("${picURL}")`:"none";
+  }
+  $("picture").hidden=$("shade").hidden=!look.picture;
+  $("picture").style.filter=look.blur?`blur(${look.blur}px)`:"";
+  $("shade").style.opacity=look.dim/100;
+  $("ambient").hidden=!look.glow;
+  $("ambient").classList.toggle("drift",look.drift&&look.animations);
+  $("flip").innerHTML=icon(look.theme==="dark"?"sun":"moon");
+  if(zoomed!==look.size){zoomed=look.size;window.__TAURI__.webview.getCurrentWebview().setZoom(look.size/100).catch(()=>{})}
+  syncAppearance();
+}
+let saveT,keeping=Promise.resolve();
+function keep(){clearTimeout(saveT);saveT=null;keeping=kv("look",{...look}).catch(()=>toast("That setting could not be kept."))}
+function setLook(patch){Object.assign(look,patch);applyLook();clearTimeout(saveT);saveT=setTimeout(keep,250)}
+/* the new theme opens out as a circle from the button that was pressed */
+function setTheme(theme,from){
+  const apply=()=>setLook({theme});
+  if(!document.startViewTransition||!look.animations||!from)return apply();
+  const {x,y}=from,r=Math.hypot(Math.max(x,innerWidth-x),Math.max(y,innerHeight-y));
+  document.startViewTransition(apply).ready.then(()=>document.documentElement.animate({clipPath:[`circle(0 at ${x}px ${y}px)`,`circle(${r}px at ${x}px ${y}px)`]},{duration:650,easing:"cubic-bezier(.6,0,.2,1)",pseudoElement:"::view-transition-new(root)"})).catch(()=>{});
+}
+/* a background too pale for dark (or too deep for light) switches theme, so text stays readable */
+function setBackground(c){
+  const theme=luminance(c)>.3?"light":"dark";
+  setLook(theme==="light"?{bgLight:c,theme}:{bgDark:c,theme});
+}
+$("flip").onclick=e=>setTheme(look.theme==="dark"?"light":"dark",{x:e.clientX,y:e.clientY});
 
-/* ---------- export, backup, updates ---------- */
+const card=(title,ic,body,aside="")=>`<section class="glass panel card"><header>${icon(ic)}<h2>${title}</h2><div class="aside-slot">${aside}</div></header><div class="stackv">${body}</div></section>`;
+const slider=(key,label,min,max,unit)=>`<label class="slide"><span>${label}</span><input class="r" type="range" min="${min}" max="${max}" data-slide="${key}" data-unit="${unit}" aria-label="${label}"><output></output></label>`;
+const toggle=(key,label,hint)=>`<button type="button" class="toggle" role="switch" data-toggle="${key}"><span>${label}<small>${hint}</small></span><i></i></button>`;
+const colour=(key,label,dots="")=>`<div class="line-row"><span>${label}</span>${dots}<input type="color" class="swatch" data-colour="${key}" aria-label="Custom ${label.toLowerCase()}" title="Pick any colour"></div>`;
+function buildAppearance(){
+  $("v-appearance").innerHTML=
+    card("Theme and colours","palette",
+      `<div class="presets">${ACCENTS.map(([n,a,b])=>`<button type="button" class="btn" data-preset="${n}"><i style="background:linear-gradient(135deg,${a},${b})"></i>${n}</button>`).join("")}</div>`
+      +colour("accent","Main colour")+colour("accent2","Second colour")+colour("bg","Background",`<span class="row" id="bgdots"></span>`),
+      `<div class="seg" id="themeseg"><span class="thumbpill"></span><button type="button" data-set-theme="dark">${icon("moon")}Dark</button><button type="button" data-set-theme="light">${icon("sun")}Light</button></div>`)
+   +card("Background picture","image",
+      `<div class="line-row"><input type="file" id="bgfile" accept="image/*" hidden><img id="preview" class="preview" alt="Your background"><button type="button" class="btn" id="choose">${icon("upload")}<span id="chooset"></span></button><button type="button" class="btn" id="match">${icon("wand")}Match colours</button><button type="button" class="btn" id="nobg">${icon("trash")}Remove</button></div>
+       <p class="muted" id="bghint">Use any picture or GIF of your own.</p>
+       <div class="stackv" id="picsliders">${slider("dim","Shade over picture",0,90,"%")}${slider("blur","Picture blur",0,30,"px")}</div>`)
+   +card("Panels and text","layers",
+      slider("panel","Panel strength",40,250,"%")+slider("corners","Rounded corners",4,28,"px")
+      +`<div class="slide"><span>Text size</span><div class="seg" id="sizeseg" style="justify-self:start"><span class="thumbpill"></span><button type="button" data-size="90">Small</button><button type="button" data-size="100">Normal</button><button type="button" data-size="110">Large</button></div></div>`)
+   +card("Motion","spark",
+      toggle("animations","Animations","Fades, entrances, ripples and the theme change")+toggle("glow","Colour glows","Soft light in your two colours behind the panels")+toggle("drift","Moving background","The glows drift slowly"))
+   +card("Shop and data","store",
+      `<div class="line-row"><span>Currency symbol</span><input id="currency" class="field" maxlength="5" style="width:96px" aria-label="Currency symbol"></div>
+       <div class="row"><button type="button" class="btn" id="backup">${icon("save")}Back up everything…</button><button type="button" class="btn" id="folder">${icon("folder")}Open data folder</button><button type="button" class="btn" id="check">${icon("refresh")}Check for updates</button></div>
+       <p class="muted" id="version"></p>`)
+   +`<button type="button" class="btn" id="reset" style="align-self:center">${icon("reset")}Reset appearance</button>`;
+  $("choose").onclick=()=>$("bgfile").click();
+  $("bgfile").onchange=()=>choosePicture($("bgfile").files[0]);
+  $("nobg").onclick=()=>setLook({picture:null});
+  $("match").onclick=matchColours;
+  $("reset").onclick=()=>setLook(defaultLook());
+  $("currency").value=state.cur;
+  $("currency").onchange=async()=>{try{await store.currency($("currency").value.trim()||"$");toast("Currency saved")}catch(err){toast(why(err))}};
+  $("backup").onclick=async()=>{try{const p=await invoke("backup");if(p)toast("Backup saved to "+p)}catch(err){toast(why(err))}};
+  $("folder").onclick=()=>invoke("open_folder").catch(err=>toast(why(err)));
+  $("check").onclick=()=>checkUpdate(true);
+  window.__TAURI__.app.getVersion().then(v=>$("version").textContent="Photo Lab Desk "+v);
+  syncAppearance();
+}
+function showAppearance(){
+  if(!$("v-appearance").firstChild)buildAppearance();
+  [...$("v-appearance").children].forEach((c,i)=>{c.classList.remove("rise");void c.offsetWidth;c.style.setProperty("--n",i);c.classList.add("rise")});
+}
+function syncAppearance(){
+  const view=$("v-appearance");if(!view.firstChild)return;
+  const bg=look.theme==="dark"?look.bgDark:look.bgLight;
+  seg($("themeseg"),look.theme==="light"?1:0);seg($("sizeseg"),[90,100,110].indexOf(look.size));
+  for(const b of view.querySelectorAll("[data-preset]")){const [,a,c]=ACCENTS.find(p=>p[0]===b.dataset.preset),on=look.accent===a&&look.accent2===c;b.classList.toggle("on",on);b.setAttribute("aria-pressed",on)}
+  $("bgdots").innerHTML=BACKGROUNDS[look.theme].map(c=>`<button type="button" class="dot" data-bg="${c}" style="background:${c}" aria-label="Background ${c}" aria-pressed="${bg===c}"></button>`).join("");
+  for(const i of view.querySelectorAll("[data-colour]"))i.value=i.dataset.colour==="bg"?bg:look[i.dataset.colour];
+  for(const i of view.querySelectorAll("[data-slide]")){i.value=look[i.dataset.slide];i.nextElementSibling.textContent=look[i.dataset.slide]+i.dataset.unit}
+  for(const b of view.querySelectorAll("[data-toggle]"))b.setAttribute("aria-checked",look[b.dataset.toggle]);
+  view.querySelector('[data-toggle="drift"]').hidden=!look.glow;
+  const has=!!look.picture;
+  $("preview").hidden=$("match").hidden=$("nobg").hidden=$("picsliders").hidden=!has;
+  $("bghint").hidden=has;$("chooset").textContent=has?"Change picture":"Choose a picture";
+  if(has&&$("preview").dataset.url!==picURL){$("preview").src=picURL;$("preview").dataset.url=picURL}
+}
+$("v-appearance").addEventListener("click",e=>{
+  const t=e.target.closest("[data-preset],[data-set-theme],[data-bg],[data-size],[data-toggle]");if(!t)return;const d=t.dataset;
+  if(d.preset){const [,accent,accent2]=ACCENTS.find(p=>p[0]===d.preset);setLook({accent,accent2})}
+  else if(d.setTheme)setTheme(d.setTheme,{x:e.clientX,y:e.clientY});
+  else if(d.bg)setBackground(d.bg);
+  else if(d.size)setLook({size:+d.size});
+  else setLook({[d.toggle]:!look[d.toggle]});
+});
+$("v-appearance").addEventListener("input",e=>{
+  const d=e.target.dataset;
+  if(d.slide)setLook({[d.slide]:+e.target.value});
+  else if(d.colour==="bg")setBackground(e.target.value);
+  else if(d.colour)setLook({[d.colour]:e.target.value});
+});
+/* GIFs are kept whole so they still move; big still pictures are shrunk so they draw quickly */
+async function choosePicture(file){
+  $("bgfile").value="";if(!file)return;
+  if(file.size>25e6)return toast("Choose a picture under 25 MB.");
+  try{
+    const img=await createImageBitmap(file),r=Math.min(1,2560/Math.max(img.width,img.height));
+    let picture=file;
+    if(file.type!=="image/gif"&&r<1){
+      const c=document.createElement("canvas");c.width=Math.round(img.width*r);c.height=Math.round(img.height*r);
+      c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+      picture=await new Promise(ok=>c.toBlob(ok,"image/jpeg",.9));
+    }
+    setLook({picture});
+  }catch{toast("That picture could not be opened.")}
+}
+/* picks the two strongest, clearly different colours in the picture */
+async function matchColours(){
+  try{
+    const img=await createImageBitmap(look.picture),c=document.createElement("canvas");c.width=c.height=32;
+    const x=c.getContext("2d");x.drawImage(img,0,0,32,32);
+    const p=x.getImageData(0,0,32,32).data,found=[];
+    for(let i=0;i<p.length;i+=4){const hi=Math.max(p[i],p[i+1],p[i+2]),lo=Math.min(p[i],p[i+1],p[i+2]);found.push([(hi-lo)*(1-Math.abs(hi-170)/255),p[i],p[i+1],p[i+2]])}
+    found.sort((a,b)=>b[0]-a[0]);
+    if(found[0][0]<12)return toast("That picture has no strong colour to match.");
+    const first=found[0],second=found.find(f=>f[0]>12&&Math.abs(f[1]-first[1])+Math.abs(f[2]-first[2])+Math.abs(f[3]-first[3])>110)||first;
+    const hex=f=>"#"+f.slice(1).map(v=>v.toString(16).padStart(2,"0")).join("");
+    setLook({accent:hex(first),accent2:hex(second)});
+  }catch{toast("Could not read colours from that picture.")}
+}
+
+/* ---------- export, updates, window ---------- */
 $("csv").onclick=async()=>{
   const cell=v=>{let t=String(v??"");if(/^[=+\-@\t]/.test(t))t="'"+t;return `"${t.replace(/"/g,'""')}"`};
   const rows=[["Order","Name","Phone","Service","Size","Cost","Received","Given","Status","Notes"],...[...state.orders].sort(byNum).map(o=>[o.id,o.name,o.phone,o.service,sizeText(o),o.cost,o.received,o.given,STATUS[o.status],o.notes])];
   try{if(await invoke("export_csv",{name:`orders-${today()}.csv`,text:"\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")}))toast("CSV saved")}catch(e){toast(why(e))}
 };
-$("backup").onclick=async()=>{try{const p=await invoke("backup");if(p)toast("Backup saved to "+p)}catch(e){toast(why(e))}};
-$("folder").onclick=()=>invoke("open_folder").catch(e=>toast(why(e)));
 async function checkUpdate(manual){
   try{
     const up=await window.__TAURI__.updater.check();
     if(!up){if(manual)toast("You have the latest version.");return}
     $("uptext").textContent=`Version ${up.version} is ready.`;$("updatebar").hidden=false;
     $("upnow").onclick=async()=>{
-      if($("form").open)return toast("Save or close the open order first.");
+      if(!$("form").hidden)return toast("Save or close the open order first.");
       $("upnow").disabled=true;$("uptext").textContent="Downloading the update…";
       try{await up.downloadAndInstall();await window.__TAURI__.process.relaunch()}
       catch(e){$("upnow").disabled=false;$("uptext").textContent="The update failed. Try again later."}
     };
   }catch{if(manual)toast("Could not check for updates. Check the internet connection.")}
 }
-$("check").onclick=()=>checkUpdate(true);
 $("later").onclick=()=>$("updatebar").hidden=true;
+
+const appWindow=window.__TAURI__.window.getCurrentWindow();
+$("w-min").onclick=()=>appWindow.minimize();
+$("w-max").onclick=()=>appWindow.toggleMaximize();
+$("w-close").onclick=async()=>{
+  if(busy)return toast("Still saving. Try again in a moment.");
+  if(saveT)keep();
+  await Promise.race([keeping,sleep(1500)]);
+  appWindow.close();
+};
 
 /* ---------- start ---------- */
 function notice(t){$("notice").textContent=t;$("notice").hidden=!t}
 function receive(list,cur){
   state.orders=list.filter(o=>o&&Number.isInteger(o.seq)).map(o=>({...o,phone:String(o.phone??""),name:String(o.name||(o.sample&&SAMPLES[o.seq-1]?.name)||""),before:list_(o.before),after:list_(o.after),notes:String(o.notes??""),size:String(o.size??""),status:[0,1,2,3].includes(o.status)?o.status:0}));
   state.cur=cur;state.ready=true;
-  if(document.activeElement!==$("currency"))$("currency").value=cur;
+  if($("currency")&&document.activeElement!==$("currency"))$("currency").value=cur;
+  route();
+}
+function enter(){
+  booted=true;lastRoute=null;
+  document.body.classList.add("booted");$("splash").classList.add("gone");
   route();
 }
 async function start(){
-  const saved=await kv("look");if(saved)Object.assign(look,saved);
+  for(const el of document.querySelectorAll("[data-ic]"))el.insertAdjacentHTML("afterbegin",icon(el.dataset.ic));
+  try{const saved=await kv("look");if(saved)Object.assign(look,upgradeLook(saved))}catch{}
   applyLook();route();
+  /* the window stays hidden until there is something painted, so there is no white flash */
+  appWindow.show().then(()=>appWindow.setFocus()).catch(()=>{});
+  const shown=sleep(look.animations?1600:200);
   try{
     store=await diskStore();store.watch(receive);
-    $("version").textContent="Version "+await window.__TAURI__.app.getVersion();
-    setTimeout(()=>{$("loader").classList.add("done");lastRoute=null;route()},look.motion==="full"?1800:300);
+    await shown;enter();
     checkUpdate();setInterval(checkUpdate,4*3600e3);
-  }catch(e){$("loader").classList.add("done");$("new").disabled=true;notice("Your orders could not be opened, so nothing has been changed. "+why(e))}
+  }catch(e){await shown;enter();$("new").disabled=true;notice("Your orders could not be opened, so nothing has been changed. "+why(e))}
 }
 start();
