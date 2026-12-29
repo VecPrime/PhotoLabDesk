@@ -1,0 +1,173 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde_json::{json, Value};
+use std::{fs, io::Write, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use tauri::{ipc::{InvokeBody, Request}, AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+type R<T> = Result<T, String>;
+fn err<E: std::fmt::Display>(e: E) -> String { e.to_string() }
+
+fn root(app: &AppHandle) -> R<PathBuf> {
+    let dir = app.path().app_data_dir().map_err(err)?;
+    fs::create_dir_all(dir.join("photos")).map_err(err)?;
+    fs::create_dir_all(dir.join("backups")).map_err(err)?;
+    Ok(dir)
+}
+
+/// Write to a temporary file first so a power cut never leaves half a file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> R<()> {
+    let tmp = path.with_extension("tmp");
+    let mut f = fs::File::create(&tmp).map_err(err)?;
+    f.write_all(bytes).and_then(|_| f.sync_all()).map_err(err)?;
+    drop(f);
+    fs::rename(&tmp, path).map_err(err)
+}
+
+/// Photo names are generated here; anything else is refused.
+fn safe(name: &str) -> R<&str> {
+    let ok = !name.is_empty() && !name.contains("..")
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.');
+    if ok { Ok(name) } else { Err("Bad photo name".into()) }
+}
+
+/// Keeps the first copy of each day, and the 30 most recent days.
+fn daily_backup(dir: &Path) {
+    let today = dir.join("backups").join(format!("orders-{}.json", chrono::Local::now().format("%Y-%m-%d")));
+    if !today.exists() {
+        let _ = fs::copy(dir.join("orders.json"), &today);
+    }
+    if let Ok(entries) = fs::read_dir(dir.join("backups")) {
+        let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+        files.sort();
+        for old in files.iter().rev().skip(30) {
+            let _ = fs::remove_file(old);
+        }
+    }
+}
+
+#[tauri::command]
+fn load(app: AppHandle) -> R<Value> {
+    let dir = root(&app)?;
+    let file = dir.join("orders.json");
+    let data: Value = if file.exists() {
+        let text = fs::read_to_string(&file).map_err(err)?;
+        let value: Value = serde_json::from_str(&text).map_err(|e| format!("{} is damaged ({e}). Copies are in the backups folder next to it.", file.display()))?;
+        daily_backup(&dir);
+        value
+    } else {
+        Value::Null
+    };
+    Ok(json!({ "data": data, "photoDir": dir.join("photos"), "sep": std::path::MAIN_SEPARATOR.to_string() }))
+}
+
+#[tauri::command]
+fn save(app: AppHandle, data: Value) -> R<()> {
+    if !data["orders"].is_object() {
+        return Err("Refused to save an empty record set".into());
+    }
+    let dir = root(&app)?;
+    write_atomic(&dir.join("orders.json"), &serde_json::to_vec_pretty(&data).map_err(err)?)
+}
+
+fn body<'a>(request: &'a Request, header: &str) -> R<(&'a [u8], String)> {
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("Expected a file".into()) };
+    let value = request.headers().get(header).and_then(|v| v.to_str().ok()).ok_or("Missing file details")?;
+    Ok((bytes, value.to_string()))
+}
+
+#[tauri::command]
+fn save_photo(app: AppHandle, request: Request) -> R<String> {
+    let (bytes, ext) = body(&request, "ext")?;
+    if !["jpg", "png", "webp", "gif", "bmp"].contains(&ext.as_str()) {
+        return Err("Unsupported image type".into());
+    }
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(err)?.as_nanos();
+    let name = format!("p{stamp}.{ext}");
+    write_atomic(&root(&app)?.join("photos").join(&name), bytes)?;
+    Ok(name)
+}
+
+#[tauri::command]
+fn save_thumb(app: AppHandle, request: Request) -> R<()> {
+    let (bytes, name) = body(&request, "name")?;
+    let file = format!("{}.thumb.jpg", safe(&name)?);
+    fs::write(root(&app)?.join("photos").join(file), bytes).map_err(err)
+}
+
+#[tauri::command]
+fn delete_photo(app: AppHandle, name: String) -> R<()> {
+    let photos = root(&app)?.join("photos");
+    let name = safe(&name)?;
+    let _ = fs::remove_file(photos.join(format!("{name}.thumb.jpg")));
+    fs::remove_file(photos.join(name)).map_err(err)
+}
+
+#[tauri::command]
+async fn export_csv(app: AppHandle, name: String, text: String) -> R<bool> {
+    let Some(path) = app.dialog().file().set_file_name(name).add_filter("CSV", &["csv"]).blocking_save_file() else { return Ok(false) };
+    fs::write(path.into_path().map_err(err)?, text).map_err(err)?;
+    Ok(true)
+}
+
+fn copy_backup(from: &Path, to: &Path) -> R<()> {
+    fs::create_dir_all(to.join("photos")).map_err(err)?;
+    fs::copy(from.join("orders.json"), to.join("orders.json")).map_err(err)?;
+    for entry in fs::read_dir(from.join("photos")).map_err(err)? {
+        let entry = entry.map_err(err)?;
+        fs::copy(entry.path(), to.join("photos").join(entry.file_name())).map_err(err)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn backup(app: AppHandle) -> R<Option<String>> {
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
+    let to = folder.into_path().map_err(err)?.join(format!("PhotoLabDesk-backup-{}", chrono::Local::now().format("%Y-%m-%d-%H%M%S")));
+    copy_backup(&root(&app)?, &to)?;
+    Ok(Some(to.display().to_string()))
+}
+
+#[tauri::command]
+fn open_folder(app: AppHandle) -> R<()> {
+    app.opener().open_path(root(&app)?.display().to_string(), None::<&str>).map_err(err)
+}
+
+#[tauri::command]
+fn call(app: AppHandle, number: String) -> R<()> {
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit() || c == '+') {
+        return Err("Not a phone number".into());
+    }
+    app.opener().open_url(format!("tel:{number}"), None::<&str>).map_err(err)
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![load, save, save_photo, save_thumb, delete_photo, export_csv, backup, open_folder, call])
+        .run(tauri::generate_context!())
+        .expect("failed to start Photo Lab Desk");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn photo_names_cannot_escape_the_folder() {
+        assert!(safe("p123.jpg").is_ok());
+        assert!(safe("../orders.json").is_err());
+        assert!(safe("a/b.jpg").is_err());
+        assert!(safe("").is_err());
+    }
+}
