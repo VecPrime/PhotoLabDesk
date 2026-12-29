@@ -45,6 +45,8 @@
   <div id="notice" class="glass banner warn" hidden></div>
   <div id="updatebar" class="glass banner" hidden><b id="uptext"></b><span class="row"><button type="button" class="btn" id="later">Later</button><button type="button" class="btn primary" id="upnow">Update now</button></span></div>
 
+  <div id="backupbar" class="glass banner" hidden><span id="backuptext"></span><span class="row"><button type="button" class="btn" id="backuplater">Later</button><button type="button" class="btn primary" id="backupchoose">Choose folder</button></span></div>
+
   <main id="main">
     <section id="v-orders" class="view">
       <div class="stats" id="stats"></div>
@@ -59,6 +61,7 @@
         <div class="cols" id="cols"></div>
         <div id="rows"></div>
         <div id="empty" class="empty" hidden></div>
+        <div id="pager" class="pager" hidden></div>
       </div>
     </section>
 
@@ -80,6 +83,7 @@
         <label><span>Telephone</span><input id="phone" class="field" type="tel" inputmode="tel" autocomplete="off" placeholder="(868) 123-4567"></label>
         <label><span>Branch</span><select id="branch" class="field"></select></label>
       </div>
+      <div id="suggest"></div>
       <h3 data-ic="wrench">Job</h3>
       <div class="grid four">
         <label><span>Service type</span><select id="service" class="field"><option>Photo Printing</option><option>Photo Restoration</option><option>Print + Restoration</option></select></label>

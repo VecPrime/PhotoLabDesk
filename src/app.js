@@ -46,7 +46,8 @@ function sampleArt(ref){
   }
   return art[ref]=c.toDataURL("image/jpeg",.85);
 }
-const src=(ref,small)=>!ref?"":ref.startsWith("sample:")?sampleArt(ref):/^[a-z0-9-]+\.[a-z]+$/.test(ref)?convertFileSrc(photoDir+sep+(small?ref+".thumb.jpg":ref)):"";
+/* kind: "thumb" for lists, "view" for the order page, nothing for the original */
+const src=(ref,kind)=>!ref?"":ref.startsWith("sample:")?sampleArt(ref):/^[a-z0-9-]+\.[a-z]+$/.test(ref)?convertFileSrc(photoDir+sep+(kind==="thumb"?ref+".thumb.jpg":kind==="view"&&!ref.endsWith(".gif")?ref+".view.jpg":ref)):"";
 
 /* appearance settings live in the webview's own database */
 function idb(){return new Promise((ok,no)=>{const r=indexedDB.open("photolab",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})}
@@ -63,9 +64,9 @@ async function diskStore(){
   photoDir=boot.photoDir;sep=boot.sep;
   let data=boot.data;
   let cb=()=>{},queue=Promise.resolve();
-  const emit=()=>cb(Object.entries(data.orders).map(([id,o])=>({...o,id})),data.currency,data.rates||{},data.message||"");
+  const emit=()=>cb(Object.entries(data.orders).map(([id,o])=>({...o,id})),data);
   /* one write at a time; memory only changes after the disk write succeeds */
-  const change=fn=>{const run=queue.then(async()=>{const next=structuredClone(data),out=fn(next);await invoke("save",{data:next});data=next;emit();return out});queue=run.catch(()=>{});return run};
+  const change=fn=>{const run=queue.then(async()=>{const next=structuredClone(data),out=fn(next);await invoke("save",{data:next});data=next;emit();queueBackup();return out});queue=run.catch(()=>{});return run};
   if(!data){data={orders:{},counters:{},currency:"TT$"};await change(d=>{for(const o of SAMPLES)d.orders[number(o.year,o.seq)]=o})}
   return{
     watch(f){cb=f;emit()},
@@ -82,6 +83,8 @@ async function diskStore(){
     async upload(p){
       const ref=await invoke("save_photo",await bytes(p.file),{headers:{ext:p.ext}});
       await invoke("save_thumb",await bytes(p.thumb),{headers:{name:ref}});
+      /* a missing preview only means the original is shown instead */
+      if(p.ext!=="gif")try{await makeView(ref,p.file)}catch{}
       return ref;
     },
     async drop(ref){if(ref&&!ref.startsWith("sample:"))try{await invoke("delete_photo",{name:ref})}catch{}}
@@ -89,8 +92,19 @@ async function diskStore(){
 }
 
 /* ---------- state and rendering ---------- */
+/* Photos added before previews existed get one the first time they are opened */
+const makeView=async(ref,file)=>invoke("save_view",await bytes(await shrink(file,1600,.88)),{headers:{name:ref}});
+document.addEventListener("error",async e=>{
+  const img=e.target,ref=img.dataset?.full;if(!ref)return;
+  delete img.dataset.full;img.src=src(ref);
+  if(ref.endsWith(".gif"))return;
+  try{await makeView(ref,new Blob([await invoke("read_photo",{name:ref})]))}catch{}
+},true);
+
+const DEFAULT_QUOTE="Hello {name}, here is your quote for order {order}.\n{job}\n{breakdown}\nTotal: {total}\nPlease reply YES to go ahead.";
 const DEFAULT_MESSAGE="Hello {name}, your order {order} is ready for pickup at {branch}. Total: {total}. Thank you!";
-const state={orders:[],cur:"TT$",rates:{},message:"",ready:false,sort:"num",dir:1,filter:""};
+const PAGE=50;
+const state={orders:[],cur:"TT$",rates:{},message:"",quote:"",backupDir:"",page:null,ready:false,sort:"num",dir:1,filter:""};
 let store;
 const money=n=>state.cur+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const sizeText=o=>o.size==="Custom"?`${o.cw}×${o.ch}`:o.size;
@@ -136,6 +150,30 @@ function waNumber(phone){
   return d.length===7?"1868"+d:d.length===10?"1"+d:d;
 }
 const readyMessage=o=>(state.message||DEFAULT_MESSAGE).replace(/\{(name|order|branch|total)\}/g,(_,k)=>({name:o.name||"there",order:o.id,branch:o.branch||"the lab",total:money(o.cost)})[k]);
+/* the lines only appear when they add up to the order's cost */
+function quoteMessage(o){
+  const p=priceOf(o),exact=!p.missing.length&&p.total===+o.cost;
+  const breakdown=exact?Object.entries(p.parts).filter(([,v])=>v).map(([k,v])=>`${k[0].toUpperCase()+k.slice(1)}: ${money(v)}`).join("\n"):"";
+  const fill={name:o.name||"there",order:o.id,branch:o.branch||"the lab",total:money(o.cost),job:`${o.service}: ${sizeSummary(o)}`,breakdown};
+  return (state.quote||DEFAULT_QUOTE).replace(/\{(name|order|branch|total|job|breakdown)\}/g,(_,k)=>fill[k]).replace(/\n{2,}/g,"\n").trim();
+}
+
+/* ---------- returning customers: matched by phone number, then by name ---------- */
+const customerKey=o=>{const d=waNumber(o.phone||"");return d.length>=7?d:(o.name||"").trim().toLowerCase()};
+function customers(except){
+  const found=new Map();
+  for(const o of [...state.orders].sort(byNum)){
+    if(o.sample||o.id===except)continue;
+    const key=customerKey(o);if(!key)continue;
+    const c=found.get(key)||{key,orders:[]};
+    /* the newest order gives the current spelling and branch */
+    c.name=o.name||c.name||"";c.phone=o.phone||c.phone||"";c.branch=o.branch||c.branch||"";
+    c.orders.unshift(o);found.set(key,c);
+  }
+  return [...found.values()];
+}
+const pastLine=o=>`<b>${esc(o.id)}</b><span>${nice(o.received)} · ${esc(sizeSummary(o))} ${esc(o.service)}</span><span>${esc(money(o.cost))} · ${STATUS[o.status]}</span>`;
+
 const pill=s=>`<span class="pill s${+s||0}">${STATUS[+s||0]}</span>`;
 const dial=p=>esc(p.replace(/[^\d+]/g,""));
 const phoneLine=p=>p?`<a href="#" data-call="${dial(p)}" title="Call">${esc(p)}</a><button type="button" class="mini" data-copy="${esc(p)}" aria-label="Copy number" title="Copy number">${icon("copy")}</button>`:"—";
@@ -174,7 +212,7 @@ function renderStats(){
 
 const COLS=[["num","Order"],["","Photos"],["name","Customer"],["size","Job"],["cost","Cost"],["received","Received"],["status","Status"],["",""]];
 const stack=refs=>{
-  const pics=refs.slice(0,2).map(r=>`<span class="shot"><img src="${esc(src(r,true))}" alt="" loading="lazy"></span>`).join("");
+  const pics=refs.slice(0,2).map(r=>`<span class="shot"><img src="${esc(src(r,"thumb"))}" alt="" loading="lazy"></span>`).join("");
   return refs.length?pics+(refs.length>2?`<em>+${refs.length-2}</em>`:""):`<span class="shot none" title="No photos yet">${icon("image")}</span>`;
 };
 let shownIds="";
@@ -185,7 +223,13 @@ function renderList(){
   if(!lateCount&&state.filter==="late")state.filter="";
   $("filters").innerHTML=names.map((n,i)=>{const v=i?String(i-1):"",c=i?state.orders.filter(o=>o.status===i-1).length:state.orders.length;return `<button type="button" data-filter="${v}" aria-pressed="${state.filter===v}">${n}<em>${c}</em></button>`}).join("")+(lateCount?`<button type="button" class="latechip" data-filter="late" aria-pressed="${state.filter==="late"}">Late<em>${lateCount}</em></button>`:"");
   $("cols").innerHTML=COLS.map(([k,l])=>{const cls=k==="received"?' class="c-date"':"";return k?`<span${cls}><button type="button" data-sort="${k}" class="${state.sort===k?"on":""}">${l}${state.sort===k?(state.dir>0?" ↑":" ↓"):""}</button></span>`:`<span>${l}</span>`}).join("");
-  const list=sorted(),ids=list.map(o=>o.id).join(),animate=ids!==shownIds;shownIds=ids;
+  const all=sorted(),pages=Math.max(1,Math.ceil(all.length/PAGE));
+  /* in order-number order the newest work is on the last page, so it opens there and that page is full */
+  const fromEnd=state.sort==="num"&&state.dir>0,page=Math.min(state.page??(fromEnd?pages-1:0),pages-1);
+  const first=fromEnd?all.length-(pages-page)*PAGE:page*PAGE,from=Math.max(0,first),list=all.slice(from,first+PAGE);
+  $("pager").hidden=pages<2;
+  $("pager").innerHTML=`<button type="button" class="btn" data-page="${page-1}"${page?"":" disabled"}>${icon("back")}Previous</button><span>${from+1}–${from+list.length} of ${all.length}</span><button type="button" class="btn" data-page="${page+1}"${page<pages-1?"":" disabled"}>Next${icon("chev")}</button>`;
+  const ids=list.map(o=>o.id).join(),animate=ids!==shownIds;shownIds=ids;
   $("rows").innerHTML=list.map((o,i)=>`<div class="order${animate?" rise":""}${late(o)?" late":""}" style="--n:${Math.min(i,12)+1}" data-id="${esc(o.id)}" tabindex="0" role="link" aria-label="Order ${esc(o.id)}, ${esc(o.name)}">
     <div><span class="no">${esc(o.id)}</span></div>
     <div class="stack" title="${o.photos.length} photo${o.photos.length===1?"":"s"}">${stack(o.photos.map(p=>p.ref))}</div>
@@ -207,15 +251,17 @@ function renderDetail(id){
   if(!o){el.innerHTML=`<div class="glass panel empty">${icon("search")}<p>Order ${esc(id)} is not here.</p><button type="button" class="btn" data-go="">Back to orders</button></div>`;el.dataset.sig="";return}
   if(el.dataset.id!==id)shot=0;
   const count=o.photos.length;shot=Math.max(0,Math.min(shot,count-1));
-  const sig=JSON.stringify([o,state.cur,shot,today()]);if(el.dataset.sig===sig)return;
+  const past=customers(id).find(c=>c.key===customerKey(o))?.orders||[];
+  const sig=JSON.stringify([o,past,state.cur,shot,today()]);if(el.dataset.sig===sig)return;
   const entering=!el.dataset.sig||el.dataset.id!==id;el.dataset.sig=sig;el.dataset.id=id;
   const scrolled=el.querySelector(".strip")?.scrollLeft||0;
-  const big=count?`<figure class="big"><img class="develop" src="${esc(src(o.photos[shot].ref))}" alt="Photo ${shot+1} of ${count}"><span class="tag">${shot+1} of ${count} · ${esc(describe(lineFor(o.photos[shot],o),o))} ×${lineFor(o.photos[shot],o).qty}</span>${count>1?`<button type="button" class="arrow prev" data-shot="${(shot+count-1)%count}" aria-label="Previous photo">${icon("chev")}</button><button type="button" class="arrow next" data-shot="${(shot+1)%count}" aria-label="Next photo">${icon("chev")}</button>`:""}</figure>`:`<figure class="big">${icon("image")}<p>No photos yet. Press Edit order to add some.</p></figure>`;
-  const strip=count>1?`<div class="strip" role="group" aria-label="Photos in this order">${o.photos.map((p,i)=>`<button type="button" data-shot="${i}" aria-pressed="${i===shot}" aria-label="Photo ${i+1} of ${count}"><img src="${esc(src(p.ref,true))}" alt=""><span>${i+1}</span></button>`).join("")}</div>`:"";
+  const big=count?`<figure class="big"><img class="develop" src="${esc(src(o.photos[shot].ref,"view"))}"${o.photos[shot].ref.startsWith("sample:")?"":` data-full="${esc(o.photos[shot].ref)}"`} alt="Photo ${shot+1} of ${count}"><span class="tag">${shot+1} of ${count} · ${esc(describe(lineFor(o.photos[shot],o),o))} ×${lineFor(o.photos[shot],o).qty}</span>${count>1?`<button type="button" class="arrow prev" data-shot="${(shot+count-1)%count}" aria-label="Previous photo">${icon("chev")}</button><button type="button" class="arrow next" data-shot="${(shot+1)%count}" aria-label="Next photo">${icon("chev")}</button>`:""}</figure>`:`<figure class="big">${icon("image")}<p>No photos yet. Press Edit order to add some.</p></figure>`;
+  const strip=count>1?`<div class="strip" role="group" aria-label="Photos in this order">${o.photos.map((p,i)=>`<button type="button" data-shot="${i}" aria-pressed="${i===shot}" aria-label="Photo ${i+1} of ${count}"><img src="${esc(src(p.ref,"thumb"))}" alt=""><span>${i+1}</span></button>`).join("")}</div>`:"";
   const hasFiles=o.photos.some(p=>!p.ref.startsWith("sample:"));
   const rise=n=>entering?`rise" style="--n:${n}`:"";
   el.innerHTML=`<div class="glass head ${rise(0)}"><button type="button" class="btn square" data-go="" aria-label="Back to orders" title="Back to orders">${icon("back")}</button><h2>${esc(o.id)}</h2>${pill(o.status)}${late(o)?'<span class="pill lateflag">Late</span>':""}<div class="spacer"></div>
     ${o.status===2&&o.phone?`<button type="button" class="btn wa" data-wa="${esc(o.id)}">${icon("chat")}WhatsApp: order ready</button>`:""}
+    ${o.status<2&&o.phone?`<button type="button" class="btn wa" data-quote="${esc(o.id)}">${icon("chat")}WhatsApp: send quote</button>`:""}
     ${o.status<3?`<button type="button" class="btn primary" data-next="${esc(o.id)}">${icon("check")}Mark ${STATUS[o.status+1]}</button>`:""}
     ${hasFiles?`<button type="button" class="btn" data-folder="${esc(o.id)}">${icon("folder")}Open photo folder</button>`:""}
     <button type="button" class="btn" data-edit="${esc(o.id)}">${icon("edit")}Edit order</button><button type="button" class="btn square" data-del="${esc(o.id)}" aria-label="Delete order" title="Delete order">${icon("trash")}</button></div>
@@ -240,6 +286,7 @@ function renderDetail(id){
       ${fact("bag","Given",nice(o.given))}
     </div>
     <div class="glass panel ${rise(5)}">${fact("note","Notes",`<span class="notes">${esc(o.notes)||"None"}</span>`).replace("<div>",'<div class="facts"><div>')}</div></div>
+    ${past.length?`<div class="glass panel past ${rise(6)}"><small>Other orders from this customer (${past.length})</small>${past.slice(0,8).map(a=>`<button type="button" data-go="order-${esc(a.id)}">${pastLine(a)}</button>`).join("")}</div>`:""}
   </div></div>`;
   const bar=el.querySelector(".strip");
   if(bar){bar.scrollLeft=scrolled;bar.children[shot].scrollIntoView({block:"nearest",inline:"nearest"})}
@@ -250,6 +297,7 @@ function route(){
   $("v-orders").hidden=!!m||app||prices;$("v-prices").hidden=!prices;$("v-detail").hidden=!m;$("v-appearance").hidden=!app;
   seg($("nav"),app?2:prices?1:0);
   if(!booted)return;
+  syncBackup();
   if(h!==lastRoute){
     lastRoute=h;shownIds="";$("v-detail").dataset.sig="";$("stats").dataset.h="";$("main").scrollTop=0;
     if(app)showAppearance();
@@ -267,8 +315,9 @@ const why=e=>typeof e==="string"?e:(e?.message||"Something went wrong. Try again
 
 /* ---------- motion ---------- */
 let lastRoute=null,booted=false;
+const moving=()=>look.animations&&!look.low;
 function countUp(){
-  if(!look.animations)return;
+  if(!moving())return;
   for(const el of document.querySelectorAll(".stat b")){
     const text=el.textContent,m=text.match(/^(\D*)([\d,]+(?:\.\d+)?)$/);if(!m)continue;
     const end=+m[2].replace(/,/g,""),dec=(m[2].split(".")[1]||"").length,t0=performance.now();
@@ -277,7 +326,7 @@ function countUp(){
   }
 }
 document.addEventListener("pointerdown",e=>{
-  const b=e.target.closest(".btn,.stat,.seg button,.chips button,.steps button");if(!b||!look.animations)return;
+  const b=e.target.closest(".btn,.stat,.seg button,.chips button,.steps button");if(!b||!moving())return;
   const r=b.getBoundingClientRect(),dot=document.createElement("span"),d=Math.max(r.width,r.height)*2;
   dot.className="ripple";dot.style.cssText=`width:${d}px;height:${d}px;left:${e.clientX-r.left-d/2}px;top:${e.clientY-r.top-d/2}px`;
   b.append(dot);setTimeout(()=>dot.remove(),650);
@@ -332,7 +381,7 @@ function drawZone(){
   const opts=(first,list,chosen)=>`<option value="">${first}</option>`+list.map(([v,l])=>`<option value="${v}"${chosen===v?" selected":""}>${l}</option>`).join("");
   const pick=(p,i,key,label,options)=>`<select class="field wide" data-p="${key}" data-i="${i}" aria-label="${label} for photo ${i+1}">${options}</select>`;
   $("dz").innerHTML=`<label class="drop${full?" full":""}" data-zone><input type="file" id="files" accept="image/*" multiple aria-label="Photos"${full?" disabled":""}>${icon("upload")}<b>${full?`All ${MAX_PHOTOS} photos added`:n?"Add more photos":"Add photos or artwork"}</b><small>${full?"Remove one to add another":`Drop, paste or click to choose. ${n} of ${MAX_PHOTOS} added`}</small></label>
-  <div class="picks">${pending.map((p,i)=>`<div class="pick"><div class="ph"><img src="${esc(p.url||src(p.ref,true))}" alt="Photo ${i+1}"><i>${i+1}</i><button type="button" data-clear="${i}" aria-label="Remove photo ${i+1}">${icon("x")}</button></div>
+  <div class="picks">${pending.map((p,i)=>`<div class="pick"><div class="ph"><img src="${esc(p.url||src(p.ref,"thumb"))}" alt="Photo ${i+1}"><i>${i+1}</i><button type="button" data-clear="${i}" aria-label="Remove photo ${i+1}">${icon("x")}</button></div>
     <select class="field" data-p="size" data-i="${i}" aria-label="Size of photo ${i+1}">${opts($("size").value,SIZES.concat("Custom").map(s=>[s,s]),p.size)}</select>
     <input class="field" type="number" min="1" max="999" step="1" data-p="qty" data-i="${i}" value="${esc(p.qty)}" placeholder="${esc($("qty").value||1)}" aria-label="Copies of photo ${i+1}" title="Copies">
     ${p.size==="Custom"?`<input class="field" type="number" min="0.1" step="0.1" data-p="cw" data-i="${i}" value="${esc(p.cw)}" placeholder="W" aria-label="Width of photo ${i+1}"><input class="field" type="number" min="0.1" step="0.1" data-p="ch" data-i="${i}" value="${esc(p.ch)}" placeholder="H" aria-label="Height of photo ${i+1}">`:""}
@@ -342,6 +391,24 @@ function drawZone(){
 }
 const draft=()=>({...Object.fromEntries(["service","size","cw","ch","qty","paper","restore","scan"].map(f=>[f,$(f).value])),photos:pending});
 /* fills the cost from the price list unless staff have typed their own */
+function suggest(){
+  const name=$("name").value.trim().toLowerCase(),phone=$("phone").value,digits=phone.replace(/\D/g,"");
+  const all=customers(editing?.id),el=$("suggest");
+  const known=all.find(c=>digits.length>=7&&c.key===waNumber(phone))||all.find(c=>digits.length<7&&name&&c.name.toLowerCase()===name&&c.picked);
+  if(known){
+    const n=known.orders.length;
+    el.innerHTML=`<div class="past"><small>Returning customer: ${n} past order${n>1?"s":""}${known.name.toLowerCase()!==name?` as ${esc(known.name)}`:""}</small>${known.orders.slice(0,4).map(o=>`<div>${pastLine(o)}</div>`).join("")}</div>`;
+    return;
+  }
+  const matches=editing?[]:all.filter(c=>(name.length>=2&&c.name.toLowerCase().includes(name))||(digits.length>=3&&c.phone.replace(/\D/g,"").includes(digits))).slice(-4).reverse();
+  el.innerHTML=matches.length?`<div class="matches"><small>Past customers</small>${matches.map(c=>`<button type="button" class="btn" data-pick="${esc(c.key)}">${esc(c.name||"No name")}<em>${esc(c.phone)}</em></button>`).join("")}</div>`:"";
+}
+function pickCustomer(key){
+  const c=customers(editing?.id).find(a=>a.key===key);if(!c)return;
+  $("name").value=c.name;$("phone").value=c.phone;
+  if(!$("branch").value&&BRANCHES.includes(c.branch))$("branch").value=c.branch;
+  $("ferr").textContent="";suggest();
+}
 function refreshPrice(changed=true){
   const{total,parts,missing}=priceOf(draft()),hint=$("pricehint");
   if(changed&&!manual){
@@ -371,12 +438,13 @@ $("dz").addEventListener("input",e=>{
   refreshPrice();
 });
 const TYPES={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","image/bmp":"bmp"};
-/* the original file is kept at full size; the list uses a small copy */
-async function thumbnail(file){
-  const img=await createImageBitmap(file),r=Math.min(1,240/Math.max(img.width,img.height));
+/* the original file is kept at full size; lists and the order page use smaller copies */
+async function shrink(file,max,quality){
+  const img=await createImageBitmap(file),r=Math.min(1,max/Math.max(img.width,img.height));
   const c=document.createElement("canvas");c.width=Math.max(1,Math.round(img.width*r));c.height=Math.max(1,Math.round(img.height*r));
   const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);
-  return new Promise(ok=>c.toBlob(ok,"image/jpeg",.85));
+  img.close();
+  return new Promise(ok=>c.toBlob(ok,"image/jpeg",quality));
 }
 async function takeFiles(files){
   const chosen=pending;let skipped=0,over=0;
@@ -385,7 +453,7 @@ async function takeFiles(files){
     if(!ext){skipped++;continue}
     if(chosen.length>=MAX_PHOTOS){over++;continue}
     try{
-      const thumb=await thumbnail(file);
+      const thumb=await shrink(file,240,.85);
       /* two drops can overlap, so the limit is checked again */
       if(chosen.length>=MAX_PHOTOS){over++;continue}
       chosen.push({file,ext,thumb,url:URL.createObjectURL(file),size:"",cw:"",ch:"",qty:"",paper:"",restore:"",scan:""});
@@ -409,10 +477,12 @@ function openForm(id){
   lastFocus=document.activeElement;
   $("form").hidden=false;lock();
   document.querySelector("#form .body").scrollTop=0;
+  suggest();
   refreshPrice(!editing); /* a saved price is never changed just by opening it */
   $("name").focus({preventScroll:true});
 }
-$("phone").oninput=e=>{if(e.inputType!=="deleteContentBackward")e.target.value=formatPhone(e.target.value)};
+$("phone").oninput=e=>{if(e.inputType!=="deleteContentBackward")e.target.value=formatPhone(e.target.value);suggest()};
+$("name").oninput=suggest;
 $("size").onchange=()=>{$("custom").hidden=$("size").value!=="Custom";drawZone();refreshPrice()};
 $("status").onchange=()=>{if($("status").value==="3"){$("given").value||=today()}else $("given").value=""};
 $("given").onchange=()=>{if($("given").value)$("status").value="3";else if($("status").value==="3")$("status").value="2"};
@@ -459,13 +529,19 @@ async function setStatus(id,status){
   try{await store.update(id,{...rest,status,given:status===3?o.given||today():"",updatedAt:Date.now()});toast(`Order ${id}: ${STATUS[status]}`)}catch(err){toast(why(err))}
 }
 document.addEventListener("click",async e=>{
-  const t=e.target.closest("[data-go],[data-copy],[data-call],[data-sort],[data-filter],[data-edit],[data-del],[data-next],[data-status],[data-wa],[data-clear],[data-shot],[data-folder],.order");
+  const t=e.target.closest("[data-go],[data-page],[data-pick],[data-quote],[data-copy],[data-call],[data-sort],[data-filter],[data-edit],[data-del],[data-next],[data-status],[data-wa],[data-clear],[data-shot],[data-folder],.order");
   if(!t)return;const d=t.dataset;
   if("go" in d)go(d.go);
+  else if(d.page!==undefined){state.page=+d.page;renderList();$("main").scrollTop=0}
+  else if(d.pick!==undefined)pickCustomer(d.pick);
+  else if(d.quote){
+    const o=state.orders.find(a=>a.id===d.quote);if(!o)return;
+    try{await invoke("whatsapp",{number:waNumber(o.phone),text:quoteMessage(o)})}catch(err){toast(why(err))}
+  }
   else if("copy" in d){try{await navigator.clipboard.writeText(d.copy);toast("Number copied")}catch{toast("Copy is blocked. Select the number instead.")}}
   else if("call" in d){e.preventDefault();try{await invoke("call",{number:d.call})}catch{toast("No calling app is set up on this PC.")}}
-  else if(d.sort){state.dir=state.sort===d.sort?-state.dir:1;state.sort=d.sort;renderList()}
-  else if("filter" in d){state.filter=d.filter;renderList()}
+  else if(d.sort){state.dir=state.sort===d.sort?-state.dir:1;state.sort=d.sort;state.page=null;renderList()}
+  else if("filter" in d){state.filter=d.filter;state.page=null;renderList()}
   else if(d.edit)openForm(d.edit);
   else if(d.clear){e.preventDefault();pending.splice(+d.clear,1);drawZone();refreshPrice()}
   else if(d.wa){
@@ -503,12 +579,12 @@ for(const ev of ["dragover","dragleave","drop"])document.addEventListener(ev,e=>
   if(ev==="drop")takeFiles(e.dataTransfer.files);
 });
 $("new").onclick=()=>openForm();
-$("q").oninput=()=>renderList();
+$("q").oninput=()=>{state.page=null;renderList()};
 $("clearSamples").onclick=async()=>{try{for(const s of state.orders.filter(a=>a.sample))await store.remove(s.id);toast("Examples removed")}catch(err){toast(why(err))}};
 addEventListener("hashchange",route);
 
 /* ---------- appearance (this device) ---------- */
-const defaultLook=()=>({v:2,theme:"dark",accent:"#38bdf8",accent2:"#8b5cf6",bgDark:"#0a0c16",bgLight:"#e9edf7",picture:null,dim:45,blur:8,panel:100,corners:16,size:100,glow:true,drift:true,animations:true});
+const defaultLook=()=>({v:2,theme:"dark",accent:"#38bdf8",accent2:"#8b5cf6",bgDark:"#0a0c16",bgLight:"#e9edf7",picture:null,dim:45,blur:8,panel:100,corners:16,size:100,glow:true,drift:true,animations:true,low:false});
 const look=defaultLook();
 const ACCENTS=[["Ocean","#38bdf8","#8b5cf6"],["Emerald","#34d399","#0ea5e9"],["Sunset","#fb923c","#ec4899"],["Rose","#fb7185","#a855f7"],["Gold","#fbbf24","#f97316"],["Graphite","#94a3b8","#64748b"]];
 const BACKGROUNDS={dark:["#0a0c16","#000000","#17102b","#0a1f1c","#210c14","#0b1a33","#1c1917"],light:["#e9edf7","#ffffff","#f1ebfb","#e6f5ee","#fcecef","#e3f1fb","#f6f1e7"]};
@@ -524,23 +600,32 @@ function luminance(hex){
   const [r,g,b]=[1,3,5].map(i=>{const c=parseInt(hex.slice(i,i+2),16)/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4});
   return .2126*r+.7152*g+.0722*b;
 }
-let picURL="",picFor=null,zoomed=100;
+let picURL="",picFor=null,picStill=false,zoomed=100;
+/* in low-power mode a GIF is held on its first frame */
+async function showPicture(picture,still){
+  let blob=picture;
+  if(still)try{blob=await shrink(picture,2560,.9)}catch{}
+  if(picture!==picFor||still!==picStill)return;
+  if(picURL)URL.revokeObjectURL(picURL);
+  picURL=blob?URL.createObjectURL(blob):"";
+  $("picture").style.backgroundImage=picURL?`url("${picURL}")`:"none";
+  syncAppearance();
+}
 function applyLook(){
   const root=document.documentElement;
-  root.dataset.theme=look.theme;root.dataset.motion=look.animations?"on":"off";
+  root.dataset.theme=look.theme;root.dataset.motion=moving()?"on":"off";root.dataset.low=look.low?"on":"off";
   const vars={"--accent":look.accent,"--accent2":look.accent2,"--on-accent":(luminance(look.accent)+luminance(look.accent2))/2>.32?"#111827":"#ffffff",
     "--halo":(luminance(look.accent)+luminance(look.accent2))/2>.32?"rgb(255 255 255/.6)":"rgb(0 0 0/.35)",
     "--bg":look.theme==="dark"?look.bgDark:look.bgLight,"--panel-strength":look.panel/100,"--corner":look.corners+"px"};
   for(const [k,v] of Object.entries(vars))root.style.setProperty(k,v);
-  if(picFor!==look.picture){
-    if(picURL)URL.revokeObjectURL(picURL);
-    picFor=look.picture;picURL=picFor?URL.createObjectURL(picFor):"";
-    $("picture").style.backgroundImage=picURL?`url("${picURL}")`:"none";
+  const still=look.low&&look.picture?.type==="image/gif";
+  if(picFor!==look.picture||picStill!==still){
+    picFor=look.picture;picStill=still;showPicture(picFor,still);
   }
   $("picture").hidden=$("shade").hidden=!look.picture;
-  $("picture").style.filter=look.blur?`blur(${look.blur}px)`:"";
+  $("picture").style.filter=look.blur&&!look.low?`blur(${look.blur}px)`:"";
   $("shade").style.opacity=look.dim/100;
-  $("ambient").hidden=!look.glow;
+  $("ambient").hidden=!look.glow||look.low;
   $("ambient").classList.toggle("drift",look.drift&&look.animations);
   $("flip").innerHTML=icon(look.theme==="dark"?"sun":"moon");
   if(zoomed!==look.size){zoomed=look.size;window.__TAURI__.webview.getCurrentWebview().setZoom(look.size/100).catch(()=>{})}
@@ -552,7 +637,7 @@ function setLook(patch){Object.assign(look,patch);applyLook();clearTimeout(saveT
 /* the new theme opens out as a circle from the button that was pressed */
 function setTheme(theme,from){
   const apply=()=>setLook({theme});
-  if(!document.startViewTransition||!look.animations||!from)return apply();
+  if(!document.startViewTransition||!moving()||!from)return apply();
   const {x,y}=from,r=Math.hypot(Math.max(x,innerWidth-x),Math.max(y,innerHeight-y));
   document.startViewTransition(apply).ready.then(()=>document.documentElement.animate({clipPath:[`circle(0 at ${x}px ${y}px)`,`circle(${r}px at ${x}px ${y}px)`]},{duration:650,easing:"cubic-bezier(.6,0,.2,1)",pseudoElement:"::view-transition-new(root)"})).catch(()=>{});
 }
@@ -581,9 +666,10 @@ function buildAppearance(){
       slider("panel","Panel strength",40,250,"%")+slider("corners","Rounded corners",4,28,"px")
       +`<div class="slide"><span>Text size</span><div class="seg" id="sizeseg" style="justify-self:start"><span class="thumbpill"></span><button type="button" data-size="90">Small</button><button type="button" data-size="100">Normal</button><button type="button" data-size="110">Large</button></div></div>`)
    +card("Motion","spark",
-      toggle("animations","Animations","Fades, entrances, ripples and the theme change")+toggle("glow","Colour glows","Soft light in your two colours behind the panels")+toggle("drift","Moving background","The glows drift slowly"))
+      toggle("low","Low-power mode","For an older PC: no animations, glows or blur")+toggle("animations","Animations","Fades, entrances, ripples and the theme change")+toggle("glow","Colour glows","Soft light in your two colours behind the panels")+toggle("drift","Moving background","The glows drift slowly"))
    +card("Shop and data","store",
       `<div class="line-row"><span>Currency symbol</span><input id="currency" class="field" maxlength="5" style="width:96px" aria-label="Currency symbol"></div>
+       <div class="line-row"><span>Automatic backup<small class="muted" id="backupwhere"></small></span><span class="row"><button type="button" class="btn" id="backupdir">${icon("folder")}<span id="backupdirt"></span></button><button type="button" class="btn" id="backupnow">Back up now</button><button type="button" class="btn" id="backupoff">Turn off</button></span></div>
        <div class="row"><button type="button" class="btn" id="backup">${icon("save")}Back up everything…</button><button type="button" class="btn" id="folder">${icon("folder")}Open data folder</button><button type="button" class="btn" id="check">${icon("refresh")}Check for updates</button></div>
        <p class="muted" id="version"></p>`)
    +`<button type="button" class="btn" id="reset" style="align-self:center">${icon("reset")}Reset appearance</button>`;
@@ -595,6 +681,10 @@ function buildAppearance(){
   $("currency").value=state.cur;
   $("currency").onchange=async()=>{try{await store.settings({currency:$("currency").value.trim()||"$"});toast("Currency saved")}catch(err){toast(why(err))}};
   $("backup").onclick=async()=>{try{const p=await invoke("backup");if(p)toast("Backup saved to "+p)}catch(err){toast(why(err))}};
+  $("backupdir").onclick=chooseBackup;
+  $("backupnow").onclick=async()=>{if(await runBackup())toast("Backup is up to date.")};
+  $("backupoff").onclick=async()=>{try{await store.settings({backupDir:""})}catch(err){toast(why(err))}};
+  syncBackup();
   $("folder").onclick=()=>invoke("open_folder").catch(err=>toast(why(err)));
   $("check").onclick=()=>checkUpdate(true);
   window.__TAURI__.app.getVersion().then(v=>$("version").textContent="Photo Lab Desk "+v);
@@ -663,6 +753,51 @@ async function matchColours(){
   }catch{toast("Could not read colours from that picture.")}
 }
 
+/* ---------- automatic backup ---------- */
+const backup={timer:0,running:null,again:false,error:"",at:null,later:false};
+function queueBackup(){clearTimeout(backup.timer);backup.timer=setTimeout(runBackup,8000)}
+/* resolves true when the folder is up to date */
+function runBackup(){
+  clearTimeout(backup.timer);backup.timer=0;
+  if(!state.backupDir)return Promise.resolve(false);
+  if(backup.running){backup.again=true;return backup.running}
+  backup.running=(async()=>{
+    do{
+      backup.again=false;
+      try{await invoke("auto_backup",{folder:state.backupDir});backup.error="";backup.at=new Date()}
+      catch(err){backup.error=why(err)}
+      syncBackup();
+    }while(backup.again&&state.backupDir);
+    backup.running=null;
+    return !backup.error;
+  })();
+  syncBackup();
+  return backup.running;
+}
+async function chooseBackup(){
+  try{
+    const folder=await invoke("pick_folder");if(!folder)return;
+    await store.settings({backupDir:folder});
+    if(await runBackup())toast("Backed up. It now happens by itself.");
+  }catch(err){toast(why(err))}
+}
+function syncBackup(){
+  const on=!!state.backupDir,bar=$("backupbar"),failed=on&&!!backup.error;
+  /* the reminder stays on the order list; a failure shows everywhere */
+  bar.hidden=!state.ready||(on?!failed:backup.later||!!location.hash.slice(1));
+  bar.classList.toggle("warn",failed);
+  $("backuptext").textContent=failed?`Automatic backup failed: ${backup.error}. Plug the drive back in, or choose another folder.`:"Photos are only on this PC. Choose a USB drive or OneDrive folder to back up to.";
+  $("backuplater").hidden=failed;
+  if(!$("backupwhere"))return;
+  $("backupwhere").textContent=!on?"Off":state.backupDir+(backup.running?" · backing up…":backup.error?" · not working: "+backup.error:backup.at?" · last backed up "+backup.at.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"");
+  $("backupdirt").textContent=on?"Change folder":"Choose folder";
+  $("backupnow").hidden=$("backupoff").hidden=!on;
+}
+$("backupchoose").onclick=chooseBackup;
+$("backuplater").onclick=()=>{backup.later=true;syncBackup()};
+/* catches a drive that was plugged back in */
+setInterval(runBackup,3600e3);
+
 /* ---------- price list and message ---------- */
 function showPrices(){
   const view=$("v-prices");
@@ -670,8 +805,10 @@ function showPrices(){
     const field=(key,label,unit)=>`<label><span>${label}</span><input class="field" type="number" min="0" step="0.01" inputmode="decimal" data-rate="${key}" aria-label="${label}"><small class="muted">${unit}</small></label>`;
     view.innerHTML=card("Rates","money",`<div class="grid four rates">${field("photo","Photo paper","per square inch")}${field("canvas","Archival canvas","per square inch")}${field("scan","Scanning","per 8×10 or part of one")}${field("restore","Restoration","per 30 minutes or part")}</div>`,`<span class="muted" id="curtag"></span>`)
       +card("Price list","ruler",`<div class="prices" id="table"></div><p class="muted">Worked out from the rates above. Custom sizes are priced the same way.</p><p class="muted" id="tiers"></p>`)
-      +card("WhatsApp message","chat",`<textarea id="message" class="field" rows="3" maxlength="600" aria-label="Order ready message"></textarea>
-        <p class="muted">{name}, {order}, {branch} and {total} are filled in for each order.</p><p class="bubble" id="bubble"></p>`);
+      +card("WhatsApp: order ready","chat",`<textarea id="message" class="field" rows="3" maxlength="600" aria-label="Order ready message"></textarea>
+        <p class="muted">{name}, {order}, {branch} and {total} are filled in for each order.</p><p class="bubble" id="bubble"></p>`)
+      +card("WhatsApp quote","chat",`<textarea id="quote" class="field" rows="6" maxlength="600" aria-label="Quote message"></textarea>
+        <p class="muted">Also fills in {job} and {breakdown}. The breakdown is left out if you changed the cost by hand.</p><p class="bubble" id="qbubble"></p>`);
     view.addEventListener("change",async e=>{
       const key=e.target.dataset.rate;
       try{
@@ -679,10 +816,11 @@ function showPrices(){
           const rates={...state.rates},v=e.target.value.trim();
           if(v===""||!(+v>=0))delete rates[key];else rates[key]=+v;
           await store.settings({rates});e.target.blur();syncPrices();toast("Rate saved");
-        }else if(e.target.id==="message"){await store.settings({message:e.target.value.trim()});toast("Message saved")}
+        }else if(e.target.id==="message"||e.target.id==="quote"){await store.settings({[e.target.id]:e.target.value.trim()});toast("Message saved")}
       }catch(err){toast(why(err))}
     });
     $("message").oninput=()=>preview($("message").value);
+    $("quote").oninput=()=>previewQuote($("quote").value);
   }
   syncPrices();
   [...view.children].forEach((c,i)=>{c.classList.remove("rise");void c.offsetWidth;c.style.setProperty("--n",i);c.classList.add("rise")});
@@ -692,6 +830,12 @@ function preview(template){
   $("bubble").textContent=readyMessage({name:"Alicia",id:"2027-001",branch:BRANCHES[1],cost:45});
   state.message=keep;
 }
+function previewQuote(template){
+  const keep=state.quote;state.quote=template;
+  const o={name:"Alicia",id:"2027-001",service:"Print + Restoration",size:"8×10",qty:1,restore:"1",photos:[]};
+  $("qbubble").textContent=quoteMessage({...o,cost:priceOf(o).total});
+  state.quote=keep;
+}
 function syncPrices(){
   if(!$("v-prices").firstChild)return;
   $("curtag").textContent=state.cur;
@@ -699,6 +843,7 @@ function syncPrices(){
   $("table").innerHTML="<b>Size</b><b>Photo paper</b><b>Canvas</b><b>Scanning</b>"+SIZES.map(s=>{const a=areaOf({size:s});return `<span>${s}</span><span>${esc(money(cents(a*rate("photo"))))}</span><span>${esc(money(cents(a*rate("canvas"))))}</span><span>${esc(money(scanUnits(a)*rate("scan")))}</span>`}).join("");
   $("tiers").textContent="Restoration: "+[1,2,3,4].map(n=>`${tier(n)} ${money(n*rate("restore"))}`).join(" · ")+`, then ${money(rate("restore"))} for each further 30 minutes.`;
   if($("message")!==document.activeElement){$("message").value=state.message||DEFAULT_MESSAGE;preview($("message").value)}
+  if($("quote")!==document.activeElement){$("quote").value=state.quote||DEFAULT_QUOTE;previewQuote($("quote").value)}
 }
 /* orders turn late at midnight, even if the app is left open */
 let day=today();
@@ -731,15 +876,21 @@ $("w-max").onclick=()=>appWindow.toggleMaximize();
 $("w-close").onclick=async()=>{
   if(busy)return toast("Still saving. Try again in a moment.");
   if(saveT)keep();
+  /* a change still waiting to be backed up is copied first, within reason */
+  const last=backup.timer?runBackup():backup.running;
+  if(last)await Promise.race([last,sleep(5000)]);
   await Promise.race([keeping,sleep(1500)]);
   appWindow.close();
 };
 
 /* ---------- start ---------- */
 function notice(t){$("notice").textContent=t;$("notice").hidden=!t}
-function receive(list,cur,prices,message){
+function receive(list,data){
+  const cur=data.currency;
   state.orders=list.filter(o=>o&&Number.isInteger(o.seq)).map(upgradeOrder).map(o=>({...o,phone:String(o.phone??""),name:o.name||(o.sample&&SAMPLES[o.seq-1]?.name)||"",branch:o.branch||(o.sample&&SAMPLES[o.seq-1]?.branch)||"",notes:String(o.notes??""),size:String(o.size??""),status:[0,1,2,3].includes(o.status)?o.status:0}));
-  state.cur=cur;state.rates=prices;state.message=message;state.ready=true;
+  state.cur=cur;state.rates=data.rates||{};state.message=data.message||"";state.quote=data.quote||"";state.ready=true;
+  if(state.backupDir!==(data.backupDir||"")){state.backupDir=data.backupDir||"";backup.error="";backup.at=null}
+  syncBackup();
   if($("currency")&&document.activeElement!==$("currency"))$("currency").value=cur;
   route();
 }
@@ -754,11 +905,11 @@ async function start(){
   applyLook();route();
   /* the window stays hidden until there is something painted, so there is no white flash */
   appWindow.show().then(()=>appWindow.setFocus()).catch(()=>{});
-  const shown=sleep(look.animations?1600:200);
+  const shown=sleep(moving()?1600:200);
   try{
     store=await diskStore();store.watch(receive);
     await shown;enter();
-    checkUpdate();setInterval(checkUpdate,4*3600e3);
+    runBackup();checkUpdate();setInterval(checkUpdate,4*3600e3);
   }catch(e){await shown;enter();$("new").disabled=true;notice("Your orders could not be opened, so nothing has been changed. "+why(e))}
 }
 start();

@@ -40,8 +40,11 @@ One click opens the order's photos with tidy file names, ready to print or hand 
 </td>
 <td width="50%" valign="top">
 
-### 💬 One-tap "order ready"
-Opens WhatsApp with the message already written.
+### 💬 WhatsApp, written for you
+Send a quote with its price breakdown, or tell the customer the order is ready.
+
+### 🔁 Returning customers
+Type a name or number and the rest fills in, with past orders listed.
 
 ### 📋 Status at a glance
 Received → In Progress → Ready for Pickup → Given/Completed, moved on with one click.
@@ -49,8 +52,11 @@ Received → In Progress → Ready for Pickup → Given/Completed, moved on with
 ### 🔎 Find anything
 Search by order number, customer, phone, branch or notes. Sort any column.
 
-### 💾 Yours, on your PC
-Full-size photos, a daily copy of the order list, one-click backup and CSV export.
+### 💾 Backs itself up
+Choose a USB drive or OneDrive folder once, and orders and photos are copied there as you work.
+
+### ⚡ Stays quick
+Paged order list, screen-sized previews, finished years filed away and a low-power mode.
 
 </td>
 </tr>
@@ -81,9 +87,12 @@ Six colour presets or any two colours of your own, dark or light, your own pictu
 | What | Where |
 |---|---|
 | Orders, photos, daily copies | `%APPDATA%\com.vecprime.photolabdesk` |
+| Finished years | `archive-YYYY.json` beside the order list, still shown in the app |
+| Photos no order uses | `photos\unused`, removed after 30 days |
 | Order photo folders | `Pictures\Photo Lab Desk` |
+| Automatic backup | The folder you choose, under `PhotoLabDesk-auto-backup` |
 
-Records stay on your PC and are never part of this repository. The daily copy covers the order list only, so use **Appearance → Back up everything** to protect photos.
+Records are never part of this repository. The daily copy covers the order list only, so choose a backup folder under **Appearance → Shop and data** to protect photos. The backup never deletes, so photos from deleted orders stay in it.
 
 ---
 
