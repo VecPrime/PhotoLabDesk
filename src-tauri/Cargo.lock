@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "photolab-desk"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "chrono",
  "serde",

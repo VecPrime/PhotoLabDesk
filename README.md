@@ -49,6 +49,12 @@ Send a quote with its price breakdown, or tell the customer the order is ready.
 ### 🔁 Returning customers
 Type a name or number and the rest fills in, with past orders listed.
 
+### 🪟 Framing details on every order
+Consultant, photos sent to frame, frame and frame number, matting colour and size, glazing and finished size. Take a deposit and the balance due works itself out.
+
+### 🗓️ Monthly report
+**Report** lists every uncollected order for a month with the customer, contact, order date, consultant, finished size and balance due, with the job count and total owed. Print it, save a PDF or export a CSV.
+
 ### 📋 Status at a glance
 Received → In Progress → Ready for Pickup → Given/Completed, moved on with one click.
 

@@ -354,3 +354,17 @@ h3.mid{margin:14px 0 6px;font-size:13px}
   #print img{width:64px;height:64px;object-fit:cover;vertical-align:middle;margin-right:6px}
   #print .pre{white-space:pre-wrap}
 }
+
+/* monthly report */
+.report table{width:100%;border-collapse:collapse;text-align:left;user-select:text}
+.report th{color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.07em}
+.report th,.report td{padding:10px 10px 10px 0;border-bottom:1px solid var(--edge)}
+.report th:last-child,.report td:last-child{text-align:right;padding-right:0;font-variant-numeric:tabular-nums}
+.report tbody tr{cursor:pointer;transition:background .2s}
+.report tbody tr:hover{background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.report tfoot td{font-weight:700;border:0}
+.report .tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.report .tools h2{font-size:16px}
+.report #rmonth{width:11rem}
+.report .soon{margin-top:10px}
+output.field{display:block;font-weight:650;font-variant-numeric:tabular-nums}

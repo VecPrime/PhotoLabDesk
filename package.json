@@ -1,7 +1,11 @@
 {
   "name": "photolab-desk",
   "private": true,
-  "version": "2.5.0",
-  "scripts": { "tauri": "tauri" },
-  "devDependencies": { "@tauri-apps/cli": "^2" }
+  "version": "2.6.0",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
 }

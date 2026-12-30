@@ -30,6 +30,7 @@
     <nav id="nav" class="seg" aria-label="Sections">
       <span class="thumbpill"></span>
       <button type="button" data-go="" data-ic="orders">Orders</button>
+      <button type="button" data-go="report" data-ic="note">Report</button>
       <button type="button" data-go="prices" data-ic="money">Prices</button>
       <button type="button" data-go="appearance" data-ic="palette">Appearance</button>
     </nav>
@@ -67,6 +68,8 @@
 
     <section id="v-detail" class="view" hidden></section>
 
+    <section id="v-report" class="view" hidden></section>
+
     <section id="v-prices" class="view" hidden></section>
 
     <section id="v-appearance" class="view" hidden></section>
@@ -79,9 +82,10 @@
     <div class="split">
     <div class="body">
       <h3 data-ic="user">Customer</h3>
-      <div class="grid three">
+      <div class="grid four">
         <label><span>Customer name</span><input id="name" class="field" maxlength="80" autocomplete="off" placeholder="Person's name"></label>
         <label><span>Telephone</span><input id="phone" class="field" type="tel" inputmode="tel" autocomplete="off" placeholder="(868) 123-4567"></label>
+        <label><span>Email (if no phone)</span><input id="email" class="field" type="email" maxlength="120" autocomplete="off"></label>
         <label><span>Branch</span><select id="branch" class="field"></select></label>
       </div>
       <div id="suggest"></div>
@@ -102,11 +106,28 @@
         <label><span>Width (inches)</span><input id="cw" class="field" type="number" min="0.1" step="0.1"></label>
         <label><span>Height (inches)</span><input id="ch" class="field" type="number" min="0.1" step="0.1"></label>
       </div>
-      <div class="grid four">
+      <div class="grid three">
         <label><span>Status</span><select id="status" class="field"></select></label>
-        <label><span>Date received</span><input id="received" class="field" type="date"></label>
+        <label><span>Order date</span><input id="received" class="field" type="date"></label>
         <label><span>Due date</span><input id="due" class="field" type="date"></label>
-        <label><span>Date given</span><input id="given" class="field" type="date"></label>
+      </div>
+      <h3 data-ic="ruler">Framing</h3>
+      <div class="grid three">
+        <label><span>Framing consultant</span><select id="consultant" class="field"></select></label>
+        <label><span>Photos sent to frame?</span><select id="photosSent" class="field"><option value="">Choose</option><option>Yes</option><option>No</option></select></label>
+        <label><span>Finished size</span><input id="finished" class="field" maxlength="60" placeholder="16 × 20 in"></label>
+        <label><span>Frame chosen</span><input id="frame" class="field" maxlength="80"></label>
+        <label><span>Frame number / code</span><input id="frameNo" class="field" maxlength="40"></label>
+        <label><span>Glazing / finish</span><select id="glazing" class="field"><option value="">Choose</option><option>Laminated</option><option>Plain Glass</option></select></label>
+        <label><span>Matting colour</span><input id="matColour" class="field" maxlength="40"></label>
+        <label><span>Matting size</span><input id="matSize" class="field" maxlength="40" placeholder="2 in"></label>
+      </div>
+      <h3 data-ic="money">Payment and collection</h3>
+      <div class="grid four">
+        <label><span id="depositl">Deposit paid</span><input id="deposit" class="field" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></label>
+        <label><span>Balance due</span><output id="balance" class="field"></output></label>
+        <label><span>Collection status</span><select id="collection" class="field"><option value="outstanding">Outstanding</option><option value="collected">Collected</option></select></label>
+        <label><span>Date collected (optional)</span><input id="given" class="field" type="date"></label>
       </div>
       <h3 data-ic="image">Photos and artwork</h3>
       <div id="dz"></div>
@@ -123,6 +144,8 @@
       <input type="hidden" id="vatMode">
       <div class="seg" id="vatseg"><span class="thumbpill"></span><button type="button" data-vat="add">VAT added</button><button type="button" data-vat="included">VAT included</button></div>
       <div class="ln grand"><span>Grand total</span><b id="sumtotal"></b></div>
+      <div class="ln muted"><span>Deposit paid</span><span id="sumdeposit"></span></div>
+      <div class="ln"><span>Balance due</span><b id="sumbalance"></b></div>
       <p class="muted" id="sumnote"></p>
       <label class="check"><input type="checkbox" id="itemised"> Show item prices to customer</label>
       <div class="acts" id="sumacts"></div>

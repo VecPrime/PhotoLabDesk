@@ -10,6 +10,9 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 const BRANCHES=["Horizon - Port of Spain","Horizon - Valpark","Horizon - South","Horizon - Tobago"];
 const MAX_PHOTOS=15;
+const CONSULTANTS=["Annicia","Nicole","Angelique","Desiree"];
+const FRAMING=["consultant","photosSent","finished","frame","frameNo","glazing","matColour","matSize"];
+const balanceOf=o=>Math.round(((+o.cost||0)-(+o.deposit||0))*100)/100;
 /* orders from before 2.1.0: before/after become one list, and a branch typed as the name moves to Branch */
 function upgradeOrder(o){
   const {before,after,...rest}=o;
@@ -19,7 +22,8 @@ function upgradeOrder(o){
   if(!branch&&BRANCHES.includes(old)){branch=old;name=""}
   /* photos gained their own size and copies in 2.2.0; blank means "same as the order" */
   const photos=(o.photos||[...list(before),...list(after)]).map(p=>typeof p==="string"?{ref:p,size:"",cw:"",ch:"",qty:""}:p).filter(p=>p&&p.ref);
-  return{...rest,name,branch,photos,qty:o.qty||1,paper:o.paper==="canvas"?"canvas":"photo",restore:String(o.restore||""),scan:o.scan==="yes"?"yes":"",due:String(o.due||""),manualCost:o.manualCost??true};
+  const framing=Object.fromEntries([...FRAMING,"email"].map(k=>[k,String(o[k]??"")]));
+  return{...rest,...framing,deposit:+o.deposit||0,name,branch,photos,qty:o.qty||1,paper:o.paper==="canvas"?"canvas":"photo",restore:String(o.restore||""),scan:o.scan==="yes"?"yes":"",due:String(o.due||""),manualCost:o.manualCost??true};
 }
 const SAMPLES=[
  [1,"Alicia Mohammed","(555) 201-4417","Photo Restoration","5×7",45,"2027-01-04","2027-01-11",3,"Wedding portrait. Repair creases and lower-left tear. Matte finish."],
@@ -102,7 +106,7 @@ document.addEventListener("error",async e=>{
 },true);
 
 const DEFAULT_QUOTE="Hello {name}, here is your quote for order {order}.\n{job}\n{breakdown}\nTotal: {total}\nPlease reply YES to go ahead.";
-const DEFAULT_MESSAGE="Hello {name}, your order {order} is ready for pickup at {branch}. Total: {total}. Thank you!";
+const DEFAULT_MESSAGE="Hello {name}, your order {order} is ready for pickup at {branch}. Total: {total}. Balance due: {balance}. Thank you!";
 const PAGE=50;
 const state={orders:[],cur:"TT$",rates:{},message:"",quote:"",backupDir:"",page:null,itemised:true,shopName:"",shopContact:"",taxPct:"",vatMode:"add",ready:false,sort:"num",dir:1,filter:""};
 let store;
@@ -142,7 +146,7 @@ function priceOf(o){
 /* a job is late until it is ready for pickup */
 const late=o=>!!o.due&&o.status<2&&o.due<today();
 const dueToday=o=>!!o.due&&o.status<2&&o.due===today();
-const dueLine=o=>o.given?"Given "+nice(o.given):o.due?(late(o)?"Late, due "+nice(o.due):dueToday(o)?"Due today":"Due "+nice(o.due)):"No due date";
+const dueLine=o=>o.given?"Collected "+nice(o.given):o.due?(late(o)?"Late, due "+nice(o.due):dueToday(o)?"Due today":"Due "+nice(o.due)):"No due date";
 /* Trinidad and Tobago numbers are often written without the country code */
 function waNumber(phone){
   const d=phone.replace(/\D/g,"");
@@ -191,8 +195,10 @@ function itemised(o){
   return out;
 }
 const minus=n=>(n<0?"-":"")+money(Math.abs(n));
-const summaryText=o=>[state.shopName,state.shopContact,`Order ${o.id} · ${nice(o.received)}`,`Customer: ${o.name}${o.phone?` (${o.phone})`:""}`,`${o.service}: ${sizeSummary(o)}`,"",...itemised(o).map(([l,v])=>`${l}: ${minus(v)}`),`TOTAL: ${money(o.cost)}`,o.due?`Ready by: ${nice(o.due)}`:""].filter((l,i)=>l||i===5).join("\n");
+const summaryText=o=>[state.shopName,state.shopContact,`Order ${o.id} · ${nice(o.received)}`,`Customer: ${o.name}${o.phone?` (${o.phone})`:""}`,`${o.service}: ${sizeSummary(o)}`,"",...itemised(o).map(([l,v])=>`${l}: ${minus(v)}`),`TOTAL: ${money(o.cost)}`,...(+o.deposit?[`Deposit paid: ${money(o.deposit)}`,`Balance due: ${money(balanceOf(o))}`]:[]),o.due?`Ready by: ${nice(o.due)}`:""].filter((l,i)=>l||i===5).join("\n");
 const sendText=o=>o.status===2?readyMessage(o):quoteMessage(o);
+
+const framingLines=o=>[["Consultant",o.consultant],["Photos sent to frame",o.photosSent],["Finished size",o.finished],["Frame",o.frame],["Frame number",o.frameNo],["Glazing",o.glazing],["Matting colour",o.matColour],["Matting size",o.matSize]].filter(([,v])=>v);
 
 /* ---------- printing ---------- */
 async function printSheet(o,kind){
@@ -201,9 +207,9 @@ async function printSheet(o,kind){
   let body;
   if(kind==="ticket"){
     const printing=o.service!=="Photo Restoration";
-    body=`<table><tr><th>Photo</th><th>Size</th><th>Copies</th><th>Work</th></tr>${linesOf(o).map((l,i)=>`<tr><td>${o.photos[i]?`<img src="${esc(src(o.photos[i].ref,"thumb"))}" alt="">`:""} ${i+1}</td><td>${esc(sizeText(l))}</td><td>${l.qty}</td><td>${[printing?(l.paper==="canvas"?"Print on canvas":"Print on photo paper"):"",o.service!=="Photo Printing"&&l.restore?"Restore: "+tier(l.restore):"",l.scan?"Scan original":""].filter(Boolean).join("<br>")}</td></tr>`).join("")}</table>${o.notes?`<p class="pre"><b>Notes</b><br>${esc(o.notes)}</p>`:""}`;
+    body=`<table><tr><th>Photo</th><th>Size</th><th>Copies</th><th>Work</th></tr>${linesOf(o).map((l,i)=>`<tr><td>${o.photos[i]?`<img src="${esc(src(o.photos[i].ref,"thumb"))}" alt="">`:""} ${i+1}</td><td>${esc(sizeText(l))}</td><td>${l.qty}</td><td>${[printing?(l.paper==="canvas"?"Print on canvas":"Print on photo paper"):"",o.service!=="Photo Printing"&&l.restore?"Restore: "+tier(l.restore):"",l.scan?"Scan original":""].filter(Boolean).join("<br>")}</td></tr>`).join("")}</table>${framingLines(o).length?`<p><b>Framing</b><br>${framingLines(o).map(([l,v])=>`${l}: ${esc(v)}`).join("<br>")}</p>`:""}${o.notes?`<p class="pre"><b>Notes</b><br>${esc(o.notes)}</p>`:""}`;
   }else{
-    body=`<table>${itemised(o).map(([l,v])=>`<tr><td>${esc(l)}</td><td class="r">${esc(minus(v))}</td></tr>`).join("")}<tr class="total"><td>Total</td><td class="r">${esc(money(o.cost))}</td></tr></table>`;
+    body=`<table>${itemised(o).map(([l,v])=>`<tr><td>${esc(l)}</td><td class="r">${esc(minus(v))}</td></tr>`).join("")}<tr class="total"><td>Total</td><td class="r">${esc(money(o.cost))}</td></tr>${+o.deposit?`<tr><td>Deposit paid</td><td class="r">${esc(money(o.deposit))}</td></tr><tr class="total"><td>Balance due</td><td class="r">${esc(money(balanceOf(o)))}</td></tr>`:""}</table>`;
   }
   $("print").innerHTML=head+body;
   await Promise.all([...$("print").querySelectorAll("img")].map(i=>i.decode().catch(()=>{})));
@@ -219,7 +225,7 @@ async function act(what,o){
 /* a new order with the same customer and job; photos stay with the order they came in on */
 function duplicate(o){
   const{id,year,seq,photos,sample,...rest}=o;
-  openForm(null,{...rest,cost:"",manualCost:false,status:0,received:today(),due:"",given:""});
+  openForm(null,{...rest,deposit:"",photosSent:"",cost:"",manualCost:false,status:0,received:today(),due:"",given:""});
 }
 const actions=(o,save)=>{
   const b=(what,ic,label)=>save?`<button type="button" class="btn${what==="wa"?" wa":""}" data-after="${what}">${icon(ic)}${label}</button>`:`<button type="button" class="btn${what==="wa"?" wa":""}" data-act="${what}" data-of="${esc(o.id)}">${icon(ic)}${label}</button>`;
@@ -231,10 +237,11 @@ function summaryCard(o,cls){
   return `<div class="glass panel summary ${cls}"><h3>Summary</h3>${linesHTML(o)}
     ${ok?`<div class="ln"><span>Subtotal</span><span>${esc(money(t.subtotal))}</span></div>${t.discount?`<div class="ln muted"><span>Discount ${percent(o.discountPct)}%</span><span>-${esc(money(t.discount))}</span></div>`:""}${t.tax?`<div class="ln muted"><span>${esc(vatName(t))}</span><span>${esc(money(t.tax))}</span></div>`:""}`:`<p class="muted">This cost was set by hand or at earlier rates. The price list now says ${esc(money(t.total))}.</p>`}
     <div class="ln grand"><span>Grand total</span><b>${esc(money(o.cost))}</b></div>
+    <div class="ln muted"><span>Deposit paid</span><span>${esc(money(o.deposit))}</span></div><div class="ln"><span>Balance due</span><b>${esc(money(balanceOf(o)))}</b></div>
     <div class="acts">${actions(o,false)}<button type="button" class="btn" data-dup="${esc(o.id)}">${icon("copy")}Duplicate</button><button type="button" class="btn" data-newform>${icon("plus")}New</button></div></div>`;
 }
 
-const readyMessage=o=>(state.message||DEFAULT_MESSAGE).replace(/\{(name|order|branch|total)\}/g,(_,k)=>({name:o.name||"there",order:o.id,branch:o.branch||"the lab",total:money(o.cost)})[k]);
+const readyMessage=o=>(state.message||DEFAULT_MESSAGE).replace(/\{(name|order|branch|total|balance)\}/g,(_,k)=>({name:o.name||"there",order:o.id,branch:o.branch||"the lab",total:money(o.cost),balance:money(balanceOf(o))})[k]);
 /* the lines only appear when they add up to the order's cost */
 function quoteMessage(o){
   const t=totalsOf(o);
@@ -242,8 +249,8 @@ function quoteMessage(o){
   if(t.discount)rows.push([`Discount (${percent(o.discountPct)}%)`,-t.discount]);
   if(t.tax)rows.push([vatName(t),t.tax]);
   const breakdown=exact(o,t)?rows.map(([l,v])=>`${l}: ${minus(v)}`).join("\n"):"";
-  const fill={name:o.name||"there",order:o.id,branch:o.branch||"the lab",total:money(o.cost),job:`${o.service}: ${sizeSummary(o)}`,breakdown};
-  return (state.quote||DEFAULT_QUOTE).replace(/\{(name|order|branch|total|job|breakdown)\}/g,(_,k)=>fill[k]).replace(/\n{2,}/g,"\n").trim();
+  const fill={name:o.name||"there",order:o.id,branch:o.branch||"the lab",total:money(o.cost),balance:money(balanceOf(o)),job:`${o.service}: ${sizeSummary(o)}`,breakdown};
+  return (state.quote||DEFAULT_QUOTE).replace(/\{(name|order|branch|total|balance|job|breakdown)\}/g,(_,k)=>fill[k]).replace(/\n{2,}/g,"\n").trim();
 }
 
 /* ---------- returning customers: matched by phone number, then by name ---------- */
@@ -255,7 +262,7 @@ function customers(except){
     const key=customerKey(o);if(!key)continue;
     const c=found.get(key)||{key,orders:[]};
     /* the newest order gives the current spelling and branch */
-    c.name=o.name||c.name||"";c.phone=o.phone||c.phone||"";c.branch=o.branch||c.branch||"";
+    c.email=o.email||c.email||"";c.name=o.name||c.name||"";c.phone=o.phone||c.phone||"";c.branch=o.branch||c.branch||"";
     c.orders.unshift(o);found.set(key,c);
   }
   return [...found.values()];
@@ -276,7 +283,7 @@ function seg(el,at){
 function sorted(){
   const q=$("q").value.trim().toLowerCase(),f=state.filter,digits=q.replace(/\D/g,"");
   const key={num:()=>0,name:o=>o.name.toLowerCase()||"\uffff",size:o=>{const [w,h]=o.size==="Custom"?[o.cw,o.ch]:o.size.split("×");return w*h},cost:o=>+o.cost,received:o=>o.received,status:o=>o.status}[state.sort];
-  return state.orders.filter(o=>(f===""||(f==="late"?late(o):o.status==f))&&(!q||o.id.includes(q)||o.name.toLowerCase().includes(q)||o.phone.toLowerCase().includes(q)||o.branch.toLowerCase().includes(q)||(/^[\d\s()+-]+$/.test(q)&&digits.length>2&&o.phone.replace(/\D/g,"").includes(digits))||o.notes.toLowerCase().includes(q)))
+  return state.orders.filter(o=>(f===""||(f==="late"?late(o):o.status==f))&&(!q||o.id.includes(q)||o.name.toLowerCase().includes(q)||o.phone.toLowerCase().includes(q)||o.branch.toLowerCase().includes(q)||(/^[\d\s()+-]+$/.test(q)&&digits.length>2&&o.phone.replace(/\D/g,"").includes(digits))||o.notes.toLowerCase().includes(q)||[o.email,o.consultant,o.frameNo].some(v=>v.toLowerCase().includes(q))))
     .sort((a,b)=>{const x=key(a),y=key(b);return ((x>y)-(x<y)||byNum(a,b))*state.dir});
 }
 
@@ -323,7 +330,7 @@ function renderList(){
     <div class="stack" title="${o.photos.length} photo${o.photos.length===1?"":"s"}">${stack(o.photos.map(p=>p.ref))}</div>
     <div><span class="top">${esc(o.name)||"—"}</span><span class="sub">${phoneLine(o.phone)}</span></div>
     <div><span class="top">${esc(sizeSummary(o))} · ${esc(o.service)}</span><span class="sub">${esc(o.branch)||"No branch"}</span></div>
-    <div><span class="top">${esc(money(o.cost))}</span></div>
+    <div><span class="top">${esc(money(o.cost))}</span>${+o.deposit&&balanceOf(o)?`<span class="sub">${esc(money(balanceOf(o)))} due</span>`:""}</div>
     <div class="c-date"><span class="top">${nice(o.received)}</span><span class="sub${late(o)?" bad":dueToday(o)?" soon":""}">${dueLine(o)}</span></div>
     <div>${pill(o.status)}</div>
     <div class="go">${icon("chev")}</div></div>`).join("");
@@ -361,6 +368,7 @@ function renderDetail(id){
     <div class="glass panel facts ${rise(3)}">
       ${fact("user","Customer",esc(o.name)||"—")}
       ${fact("store","Branch",esc(o.branch)||"—")}
+      ${o.email?fact("chat","Email",esc(o.email)):""}
       ${fact("phone","Telephone",esc(o.phone)||"—",o.phone?`<button type="button" class="btn square" data-call="${dial(o.phone)}" aria-label="Call" title="Call">${icon("phone")}</button><button type="button" class="btn square" data-copy="${esc(o.phone)}" aria-label="Copy number" title="Copy number">${icon("copy")}</button>`:"")}
     </div>
     <div class="glass panel facts ${rise(4)}">
@@ -368,10 +376,11 @@ function renderDetail(id){
       ${fact("ruler","Sizes and copies",esc(sizeSummary(o)))}
       ${o.service!=="Photo Printing"&&linesOf(o).some(l=>l.restore)?fact("spark","Restoration",esc([...new Set(linesOf(o).filter(l=>l.restore).map(l=>tier(l.restore)))].join("; "))):""}
       ${linesOf(o).some(l=>l.scan)?fact("upload","Scanning",`${linesOf(o).filter(l=>l.scan).length} original(s)`):""}
-      ${fact("calendar","Received",nice(o.received))}
+      ${fact("calendar","Order date",nice(o.received))}
       ${fact("clock","Due",`<span class="${late(o)?"bad":dueToday(o)?"soon":""}">${o.due?nice(o.due):"—"}</span>`)}
-      ${fact("bag","Given",nice(o.given))}
+      ${fact("bag","Collected",o.status===3?nice(o.given):"Outstanding")}
     </div>
+    ${framingLines(o).length?`<div class="glass panel facts ${rise(4)}">${framingLines(o).map(([l,v])=>fact("ruler",l,esc(v))).join("")}</div>`:""}
     <div class="glass panel ${rise(5)}">${fact("note","Notes",`<span class="notes">${esc(o.notes)||"None"}</span>`).replace("<div>",'<div class="facts"><div>')}</div></div>
     ${past.length?`<div class="glass panel past ${rise(6)}"><small>Other orders from this customer (${past.length})</small>${past.slice(0,8).map(a=>`<button type="button" data-go="order-${esc(a.id)}">${pastLine(a)}</button>`).join("")}</div>`:""}
   </div></div>`;
@@ -380,9 +389,9 @@ function renderDetail(id){
 }
 
 function route(){
-  const h=location.hash.slice(1),m=h.match(/^order-(\d{4}-\d+)$/),app=h==="appearance",prices=h==="prices";
-  $("v-orders").hidden=!!m||app||prices;$("v-prices").hidden=!prices;$("v-detail").hidden=!m;$("v-appearance").hidden=!app;
-  seg($("nav"),app?2:prices?1:0);
+  const h=location.hash.slice(1),m=h.match(/^order-(\d{4}-\d+)$/),app=h==="appearance",prices=h==="prices",report=h==="report";
+  $("v-orders").hidden=!!m||app||prices||report;$("v-report").hidden=!report;$("v-prices").hidden=!prices;$("v-detail").hidden=!m;$("v-appearance").hidden=!app;
+  seg($("nav"),app?3:prices?2:report?1:0);
   if(!booted)return;
   syncBackup();
   if(h!==lastRoute){
@@ -393,7 +402,7 @@ function route(){
   if(!state.ready)return;
   if(prices)syncPrices();
   if(app||prices)return;
-  if(m)renderDetail(m[1]);else renderList();
+  if(report)renderReport();else if(m)renderDetail(m[1]);else renderList();
 }
 const go=h=>{if(location.hash.slice(1)===h)route();else location.hash=h};
 let toastT;
@@ -441,10 +450,11 @@ addEventListener("keydown",e=>{
   }else if((e.key==="ArrowLeft"||e.key==="ArrowRight")&&!$("v-detail").hidden&&$("form").hidden&&$("confirm").hidden){
     document.querySelector(e.key==="ArrowLeft"?".arrow.prev":".arrow.next")?.click();
   }else if(e.key==="Enter"&&e.target.matches?.(".order"))go("order-"+e.target.dataset.id);
+  else if(e.key==="Enter"&&e.target.matches?.("#v-report tr[data-go]"))go(e.target.dataset.go);
 });
 
 /* ---------- form ---------- */
-const FIELDS=["discountPct","taxPct","vatMode","name","branch","phone","service","size","qty","paper","restore","scan","cw","ch","cost","status","received","due","given","notes"];
+const FIELDS=["email",...FRAMING,"deposit","discountPct","taxPct","vatMode","name","branch","phone","service","size","qty","paper","restore","scan","cw","ch","cost","status","received","due","given","notes"];
 let pending=[];
 /* manual: staff typed the cost. filled: the box holds a figure from the price list */
 let manual=false,filled=false;
@@ -453,6 +463,7 @@ $("branch").innerHTML='<option value="">Choose a branch</option>'+BRANCHES.map(b
 $("size").innerHTML=SIZES.concat("Custom").map(s=>`<option>${s}</option>`).join("");
 const restoreOptions=(first,chosen)=>`<option value="">${first}</option>`+Array.from({length:16},(_,i)=>`<option value="${i+1}"${+chosen===i+1?" selected":""}>${tier(i+1)}</option>`).join("");
 $("restore").innerHTML=restoreOptions("Choose the time");
+$("consultant").innerHTML='<option value="">Choose</option>'+CONSULTANTS.map(n=>`<option>${n}</option>`).join("");
 $("status").innerHTML=STATUS.map((s,i)=>`<option value="${i}">${s}</option>`).join("");
 
 function formatPhone(v){
@@ -492,7 +503,7 @@ function suggest(){
 }
 function pickCustomer(key){
   const c=customers(editing?.id).find(a=>a.key===key);if(!c)return;
-  $("name").value=c.name;$("phone").value=c.phone;
+  $("name").value=c.name;$("phone").value=c.phone;$("email").value=c.email;
   if(!$("branch").value&&BRANCHES.includes(c.branch))$("branch").value=c.branch;
   $("ferr").textContent="";suggest();
 }
@@ -516,7 +527,13 @@ function drawSummary(d=draft()){
   $("sumtotal").textContent=money(typed===""?t.total:typed);
   $("sumnote").textContent=byHand?"Total typed by hand in the Cost box.":"";
   seg($("vatseg"),$("vatMode").value==="included"?1:0);
+  const deposit=+$("deposit").value||0,due=balanceOf({cost:typed===""?t.total:typed,deposit});
+  $("sumdeposit").textContent=money(deposit);
+  $("sumbalance").textContent=$("balance").textContent=money(due);
+  $("balance").classList.toggle("bad",due<0);
 }
+/* collected and the last status are the same thing, shown both ways */
+const syncCollection=()=>{$("collection").value=$("status").value==="3"?"collected":"outstanding"};
 /* shows only the choices the service needs */
 function showService(){
   $("paperwrap").hidden=$("service").value==="Photo Restoration";
@@ -524,6 +541,7 @@ function showService(){
 }
 $("pricehint").onclick=e=>{if(e.target.id==="useprice"){manual=false;refreshPrice()}};
 $("cost").oninput=()=>{manual=$("cost").value!=="";filled=false;refreshPrice(false)};
+$("deposit").oninput=()=>drawSummary();
 for(const id of ["discountPct","taxPct"])$(id).oninput=()=>refreshPrice();
 $("vatseg").onclick=e=>{const b=e.target.closest("[data-vat]");if(b){$("vatMode").value=b.dataset.vat;refreshPrice()}};
 $("itemised").onchange=()=>store.settings({itemised:$("itemised").checked}).catch(err=>toast(why(err)));
@@ -567,8 +585,9 @@ async function takeFiles(files){
 function openForm(id,from){
   if(!state.ready||!$("form").hidden)return;
   editing=id?state.orders.find(o=>o.id===id):null;
-  const o=editing?{discountPct:"",taxPct:"",vatMode:"add",...editing}:from||{discountPct:"",taxPct:state.taxPct,vatMode:state.vatMode,name:"",branch:"",phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),due:"",given:"",notes:"",qty:1,paper:"photo",restore:"",scan:"",manualCost:false};
+  const o=editing?{discountPct:"",taxPct:"",vatMode:"add",...editing,deposit:editing.deposit||""}:from||{email:"",deposit:"",...Object.fromEntries(FRAMING.map(k=>[k,""])),discountPct:"",taxPct:state.taxPct,vatMode:state.vatMode,name:"",branch:"",phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),due:"",given:"",notes:"",qty:1,paper:"photo",restore:"",scan:"",manualCost:false};
   FIELDS.forEach(f=>$(f).value=o[f]);
+  syncCollection();$("depositl").textContent=`Deposit paid (${state.cur})`;
   /* the choices carry today's prices */
   $("restore").innerHTML=`<option value="">Choose the time</option>`+Array.from({length:16},(_,i)=>`<option value="${i+1}">${tier(i+1)} · ${esc(money((i+1)*rate("restore")))}</option>`).join("");
   $("restore").value=o.restore;
@@ -593,8 +612,10 @@ function openForm(id,from){
 $("phone").oninput=e=>{if(e.inputType!=="deleteContentBackward")e.target.value=formatPhone(e.target.value);suggest()};
 $("name").oninput=suggest;
 $("size").onchange=()=>{$("custom").hidden=$("size").value!=="Custom";drawZone();refreshPrice()};
-$("status").onchange=()=>{if($("status").value==="3"){$("given").value||=today()}else $("given").value=""};
-$("given").onchange=()=>{if($("given").value)$("status").value="3";else if($("status").value==="3")$("status").value="2"};
+$("status").onchange=()=>{if($("status").value==="3"){$("given").value||=today()}else $("given").value="";syncCollection()};
+$("collection").onchange=()=>{$("status").value=$("collection").value==="collected"?"3":"2";$("status").onchange()};
+/* the date is optional, so clearing it leaves a collected order collected */
+$("given").onchange=()=>{if($("given").value)$("status").value="3";syncCollection()};
 $("f").addEventListener("input",()=>$("ferr").textContent="");
 $("cancel").onclick=$("fclose").onclick=()=>{if(!busy)closeForm()};
 let afterSave="";
@@ -606,7 +627,8 @@ $("f").onsubmit=async e=>{
   const fail=m=>{$("ferr").textContent=m};
   if(!v.name)return fail("Type the customer's name.");
   if(!v.branch)return fail("Choose the branch the job came from.");
-  if(v.phone.replace(/\D/g,"").length<7)return fail("Enter a telephone number with at least 7 digits.");
+  if((v.phone||!v.email)&&v.phone.replace(/\D/g,"").length<7)return fail("Enter a telephone number with at least 7 digits, or an email.");
+  if(v.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email))return fail("Check the email address.");
   if(v.size==="Custom"&&!(v.cw>0&&v.ch>0))return fail("Enter both the custom width and height.");
   const whole=q=>Number.isInteger(+q)&&+q>=1&&+q<=999;
   if(!whole(v.qty||1))return fail("Copies must be a whole number from 1 to 999.");
@@ -616,12 +638,14 @@ $("f").onsubmit=async e=>{
   }
   if([v.discountPct,v.taxPct].some(p=>p!==""&&!(+p>=0&&+p<=100)))return fail("Discount and VAT are percentages from 0 to 100.");
   if(v.cost===""||!(+v.cost>=0))return fail("Enter the cost (0 or more).");
-  if(!v.received)return fail("Choose the date received.");
-  if(v.due&&v.due<v.received)return fail("Due date can't be earlier than date received.");
-  if(v.given&&v.given<v.received)return fail("Date given can't be earlier than date received.");
+  if(v.deposit!==""&&!(+v.deposit>=0))return fail("Deposit must be 0 or more.");
+  if(+v.deposit>+v.cost)return fail("The deposit is more than the total price.");
+  if(!v.received)return fail("Choose the order date.");
+  if(v.due&&v.due<v.received)return fail("Due date can't be earlier than the order date.");
+  if(v.given&&v.given<v.received)return fail("Date collected can't be earlier than the order date.");
   busy=true;$("save").disabled=true;$("save").textContent="Saving…";fail("");
   try{
-    const o={...v,cost:Math.round(+v.cost*100)/100,status:+v.status,qty:+v.qty||1,manualCost:manual,sample:false,updatedAt:Date.now(),photos:[]};
+    const o={...v,cost:Math.round(+v.cost*100)/100,deposit:Math.round((+v.deposit||0)*100)/100,status:+v.status,qty:+v.qty||1,manualCost:manual,sample:false,updatedAt:Date.now(),photos:[]};
     for(const p of pending){
       if(p.file){p.ref=await store.upload(p);delete p.file}
       o.photos.push({ref:p.ref,size:p.size,cw:p.cw,ch:p.ch,qty:p.qty,paper:p.paper,restore:p.restore,scan:p.scan});
@@ -922,7 +946,7 @@ function showPrices(){
       +card("VAT and printed sheets","note",`<div class="grid"><label><span>VAT % on new orders</span><input class="field" type="number" min="0" max="100" step="0.1" data-shop="taxPct" placeholder="0"></label><label><span>VAT is</span><select class="field" data-shop="vatMode"><option value="add">Added to prices</option><option value="included">Already in prices</option></select></label>
         <label><span>Shop name on sheets</span><input class="field" maxlength="60" data-shop="shopName"></label><label><span>Phone or address on sheets</span><input class="field" maxlength="120" data-shop="shopContact"></label></div>`)
       +card("WhatsApp: order ready","chat",`<textarea id="message" class="field" rows="3" maxlength="600" aria-label="Order ready message"></textarea>
-        <p class="muted">{name}, {order}, {branch} and {total} are filled in for each order.</p><p class="bubble" id="bubble"></p>`)
+        <p class="muted">{name}, {order}, {branch}, {total} and {balance} are filled in for each order.</p><p class="bubble" id="bubble"></p>`)
       +card("WhatsApp quote","chat",`<textarea id="quote" class="field" rows="6" maxlength="600" aria-label="Quote message"></textarea>
         <p class="muted">Also fills in {job} and {breakdown}. The breakdown is left out if you changed the cost by hand.</p><p class="bubble" id="qbubble"></p>`);
     view.addEventListener("change",async e=>{
@@ -944,7 +968,7 @@ function showPrices(){
 }
 function preview(template){
   const keep=state.message;state.message=template;
-  $("bubble").textContent=readyMessage({name:"Alicia",id:"2027-001",branch:BRANCHES[1],cost:45});
+  $("bubble").textContent=readyMessage({name:"Alicia",id:"2027-001",branch:BRANCHES[1],cost:45,deposit:20});
   state.message=keep;
 }
 function previewQuote(template){
@@ -969,10 +993,40 @@ setInterval(()=>{if(day!==today()){day=today();shownIds="";route()}},60e3);
 
 /* ---------- export, updates, window ---------- */
 $("csv").onclick=async()=>{
-  const cell=v=>{let t=String(v??"");if(/^[=+\-@\t]/.test(t))t="'"+t;return `"${t.replace(/"/g,'""')}"`};
-  const rows=[["Order","Name","Branch","Phone","Service","Size","Cost","Received","Due","Given","Status","Notes"],...[...state.orders].sort(byNum).map(o=>[o.id,o.name,o.branch,o.phone,o.service,sizeSummary(o),o.cost,o.received,o.due,o.given,STATUS[o.status],o.notes])];
-  try{if(await invoke("export_csv",{name:`orders-${today()}.csv`,text:"\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")}))toast("CSV saved")}catch(e){toast(why(e))}
+  const rows=[["Order","Name","Branch","Phone","Email","Service","Size","Total price","Deposit paid","Balance due","Order date","Due","Date collected","Status","Consultant","Photos sent to frame","Finished size","Frame","Frame number","Glazing","Matting colour","Matting size","Notes"],...[...state.orders].sort(byNum).map(o=>[o.id,o.name,o.branch,o.phone,o.email,o.service,sizeSummary(o),o.cost,o.deposit,balanceOf(o),o.received,o.due,o.given,STATUS[o.status],o.consultant,o.photosSent,o.finished,o.frame,o.frameNo,o.glazing,o.matColour,o.matSize,o.notes])];
+  await saveCSV(`orders-${today()}.csv`,rows);
 };
+async function saveCSV(name,rows){
+  const cell=v=>{let t=String(v??"");if(/^[=+\-@\t]/.test(t))t="'"+t;return `"${t.replace(/"/g,'""')}"`};
+  try{if(await invoke("export_csv",{name,text:"\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")}))toast("CSV saved")}catch(e){toast(why(e))}
+}
+
+/* ---------- monthly report: what has not been collected ---------- */
+let month=today().slice(0,7);
+const REPORT=["Customer Name","Customer Contact","Order Date","Framing Consultant","Finished Size","Balance Due"];
+/* example orders are not money anyone owes */
+const outstanding=m=>state.orders.filter(o=>!o.sample&&o.status<3&&(!m||o.received.startsWith(m))).sort((a,b)=>a.received.localeCompare(b.received)||byNum(a,b));
+const owing=list=>list.reduce((t,o)=>t+Math.round(balanceOf(o)*100),0)/100;
+const reportCells=o=>[o.name,o.phone||o.email||"—",nice(o.received),o.consultant||"—",o.finished||sizeSummary(o),money(balanceOf(o))];
+const monthName=m=>m?new Date(m+"-15T12:00").toLocaleDateString(undefined,{month:"long",year:"numeric"}):"all months";
+function renderReport(){
+  const view=$("v-report");
+  if(!view.firstChild){
+    view.innerHTML=`<div class="glass panel report rise"><div class="tools"><h2 id="rtitle"></h2><div class="spacer"></div>
+      <input type="month" class="field" id="rmonth" aria-label="Report month"><button type="button" class="btn" id="rall"></button>
+      <button type="button" class="btn" id="rprint">${icon("download")}Print / PDF</button><button type="button" class="btn" id="rcsv">CSV</button></div><div id="rbody"></div></div>`;
+    $("rmonth").onchange=()=>{month=$("rmonth").value;renderReport()};
+    $("rall").onclick=()=>{month=month?"":today().slice(0,7);renderReport()};
+    $("rprint").onclick=()=>{$("print").innerHTML=`<header><div><h1>${esc(state.shopName||"Photo Lab Desk")}</h1><p>${esc(state.shopContact)}</p></div><div class="r"><b>Outstanding jobs</b><h2>${esc(monthName(month))}</h2><p>Printed ${nice(today())}</p></div></header>${reportTable(outstanding(month),false)}`;window.print()};
+    $("rcsv").onclick=()=>{const list=outstanding(month);saveCSV(`outstanding-${month||"all"}.csv`,[REPORT,...list.map(o=>[o.name,o.phone||o.email,o.received,o.consultant,o.finished||sizeSummary(o),balanceOf(o)]),[`Total outstanding jobs: ${list.length}`,"","","","",owing(list)]])};
+  }
+  const list=outstanding(month),more=month?outstanding("").length-list.length:0;
+  $("rtitle").textContent=`Outstanding jobs, ${monthName(month)}`;
+  if(document.activeElement!==$("rmonth"))$("rmonth").value=month;
+  $("rall").textContent=month?"All months":"This month";
+  $("rbody").innerHTML=reportTable(list,true)+(list.length?"":`<p class="empty">Nothing outstanding${month?` for ${esc(monthName(month))}`:""}.</p>`)+(more?`<p class="soon">${more} more outstanding from other months. Choose All months to include ${more>1?"them":"it"}.</p>`:"");
+}
+const reportTable=(list,links)=>`<table><thead><tr>${REPORT.map(c=>`<th>${c}</th>`).join("")}</tr></thead><tbody>${list.map(o=>`<tr${links?` data-go="order-${esc(o.id)}" tabindex="0"`:""}>${reportCells(o).map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody><tfoot><tr class="total"><td colspan="5">Total outstanding jobs: ${list.length}</td><td>${esc(money(owing(list)))}</td></tr></tfoot></table>`;
 async function checkUpdate(manual){
   try{
     const up=await window.__TAURI__.updater.check();
