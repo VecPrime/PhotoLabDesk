@@ -368,3 +368,24 @@ h3.mid{margin:14px 0 6px;font-size:13px}
 .report #rmonth{width:11rem}
 .report .soon{margin-top:10px}
 output.field{display:block;font-weight:650;font-variant-numeric:tabular-nums}
+
+/* lines of a job */
+.lines{margin-top:12px}
+.lines[hidden]{display:none}
+.lines h4{font-size:12px;font-weight:600;color:var(--muted);margin-bottom:6px}
+.line{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.line.added{animation:rise .3s both}
+.prices>span{align-self:center}
+.line .field.grow{flex:1;min-width:0}
+.line .field{width:auto}
+.line .field.num{width:76px}
+.line .amount{min-width:92px;text-align:right;font-variant-numeric:tabular-nums}
+.report th.r,.report td.r{text-align:right}
+.report th:last-child,.report td:last-child{text-align:right}
+.report .row{justify-content:flex-end}
+.report .tools .grow{flex:1;min-width:200px}
+#cform{margin-bottom:12px}
+#cform[hidden]{display:none}
+#print th.r,#print td.r{text-align:right}
+.prices input.field{width:100%;min-width:0}
+@media (max-width:1100px){#nav .i{display:none}#nav button{padding:5px 9px}}

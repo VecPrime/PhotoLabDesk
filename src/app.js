@@ -72,17 +72,38 @@ async function diskStore(){
   /* one write at a time; memory only changes after the disk write succeeds */
   const change=fn=>{const run=queue.then(async()=>{const next=structuredClone(data),out=fn(next);await invoke("save",{data:next});data=next;emit();queueBackup();return out});queue=run.catch(()=>{});return run};
   if(!data){data={orders:{},counters:{},currency:"TT$"};await change(d=>{for(const o of SAMPLES)d.orders[number(o.year,o.seq)]=o})}
+  /* every customer an order is saved or deleted for stays in the database */
+  const remember=(d,o)=>{
+    if(o.sample)return;
+    const key=customerKey(o);if(!key)return;
+    d.clients||=[];
+    const c=d.clients.find(a=>customerKey(a)===key);
+    if(c)Object.assign(c,{name:o.name||c.name,phone:o.phone||c.phone,email:o.email||c.email});
+    else d.clients.push({id:crypto.randomUUID(),name:o.name,phone:o.phone,email:o.email||""});
+  };
   return{
     watch(f){cb=f;emit()},
+    client:(c,orderIds)=>change(d=>{
+      d.clients||=[];
+      const i=d.clients.findIndex(a=>a.id===c.id);
+      if(i<0)d.clients.push(c);else d.clients[i]=c;
+      for(const id of orderIds)Object.assign(d.orders[id],{name:c.name,phone:c.phone,email:c.email});
+    }),
+    forget:id=>change(d=>{d.clients=(d.clients||[]).filter(a=>a.id!==id)}),
     create:o=>change(d=>{
       const y=+o.received.slice(0,4);
       if(y>=2027)for(const [id,a] of Object.entries(d.orders))if(a.sample)delete d.orders[id];
       const used=Object.values(d.orders).filter(a=>a.year===y&&!a.sample).map(a=>a.seq);
       let n=Math.max(0,d.counters[y]||0,...used)+1;
       while(d.orders[number(y,n)])n++;
-      d.counters[y]=n;d.orders[number(y,n)]={...o,year:y,seq:n};return number(y,n)}),
-    update:(id,o)=>change(d=>{d.orders[id]=o}),
-    remove:id=>change(d=>{delete d.orders[id]}),
+      d.counters[y]=n;d.orders[number(y,n)]={...o,year:y,seq:n};remember(d,o);return number(y,n)}),
+    update:(id,o)=>change(d=>{
+      const was=d.orders[id],key=was&&customerKey(was);
+      d.orders[id]=o;remember(d,o);
+      /* a corrected number must not leave the mistyped customer behind */
+      if(key&&key!==customerKey(o)&&was.name.toLowerCase()===o.name.toLowerCase()&&!Object.values(d.orders).some(a=>customerKey(a)===key))d.clients=d.clients.filter(a=>customerKey(a)!==key);
+    }),
+    remove:id=>change(d=>{if(d.orders[id])remember(d,d.orders[id]);delete d.orders[id]}),
     settings:patch=>change(d=>{Object.assign(d,patch)}),
     async upload(p){
       const ref=await invoke("save_photo",await bytes(p.file),{headers:{ext:p.ext}});
@@ -108,7 +129,7 @@ document.addEventListener("error",async e=>{
 const DEFAULT_QUOTE="Hello {name}, here is your quote for order {order}.\n{job}\n{breakdown}\nTotal: {total}\nPlease reply YES to go ahead.";
 const DEFAULT_MESSAGE="Hello {name}, your order {order} is ready for pickup at {branch}. Total: {total}. Balance due: {balance}. Thank you!";
 const PAGE=50;
-const state={orders:[],cur:"TT$",rates:{},message:"",quote:"",backupDir:"",page:null,itemised:true,shopName:"",shopContact:"",taxPct:"",vatMode:"add",ready:false,sort:"num",dir:1,filter:""};
+const state={orders:[],cur:"TT$",rates:{},sizePrices:{},clients:[],message:"",quote:"",backupDir:"",page:null,itemised:true,shopName:"",shopContact:"",taxPct:"",vatMode:"add",ready:false,sort:"num",dir:1,filter:""};
 let store;
 const money=n=>state.cur+Number(n||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const sizeText=o=>o.size==="Custom"?`${o.cw}×${o.ch}`:o.size;
@@ -117,9 +138,22 @@ const lineFor=(p,o)=>({size:p.size||o.size,cw:p.size?p.cw:o.cw,ch:p.size?p.ch:o.
   paper:p.paper||o.paper||"photo",restore:+(p.restore||o.restore)||0,scan:(p.scan||o.scan)==="yes"});
 const linesOf=o=>o.photos.length?o.photos.map(p=>lineFor(p,o)):[lineFor({},o)];
 const describe=(l,o)=>sizeText(l)+(l.paper==="canvas"&&o.service!=="Photo Restoration"?" canvas":"");
+const whole=v=>Math.max(1,Math.floor(+v||1));
+/* The print, scan and restoration lines of a job. Orders from before 2.7.0 kept these on their photos. */
+function jobOf(o){
+  const print=o.service!=="Photo Restoration",restoring=o.service!=="Photo Printing";
+  if(Array.isArray(o.prints))return{prints:print?o.prints:[],scans:o.scans||[],restores:restoring?o.restores||[]:[]};
+  const merge=list=>{const m=new Map();for(const {qty,...l} of list){const k=JSON.stringify(l),had=m.get(k);if(had)had.qty+=qty;else m.set(k,{...l,qty})}return[...m.values()]};
+  const old=linesOf(o),size=l=>({size:l.size,cw:l.cw,ch:l.ch});
+  return{prints:print?merge(old.map(l=>({...size(l),paper:l.paper,qty:l.qty}))):[],
+    scans:merge(old.filter(l=>l.scan).map(l=>({...size(l),qty:1}))),
+    restores:restoring?merge(old.map(l=>({time:l.restore||"",qty:1}))):[]};
+}
 function sizeSummary(o){
-  const totals=new Map();
-  for(const l of linesOf(o))totals.set(describe(l,o),(totals.get(describe(l,o))||0)+l.qty);
+  const totals=new Map(),j=jobOf(o);
+  const listed=!Array.isArray(o.prints)?linesOf(o):j.prints.length?j.prints:j.scans;
+  if(!listed.length){const n=j.restores.reduce((t,r)=>t+whole(r.qty),0);return n?`${n} restoration${n>1?"s":""}`:"—"}
+  for(const l of listed)totals.set(describe(l,o),(totals.get(describe(l,o))||0)+whole(l.qty));
   const many=[...totals.values()].reduce((a,b)=>a+b,0)>1;
   return [...totals].map(([s,n])=>many?`${s} ×${n}`:s).join(", ");
 }
@@ -131,16 +165,22 @@ const cents=n=>Math.round((n+Number.EPSILON)*100)/100;
 const scanUnits=area=>Math.ceil(area/SCAN_AREA-1e-9);
 const TIERS=["Minor","Moderate","Extensive","Heavy"];
 const tier=n=>`${TIERS[n-1]||"Extended"}, up to ${n*30} min`;
+/* a price set for one size wins; otherwise it is worked out from the rates */
+const worked=(kind,l)=>kind==="scan"?cents(scanUnits(areaOf(l))*rate("scan")):cents(areaOf(l)*rate(kind));
+const ownPrice=(kind,l)=>l.size==="Custom"?undefined:state.sizePrices[l.size]?.[kind];
+const unitPrice=(kind,l)=>ownPrice(kind,l)??worked(kind,l);
+const printKind=l=>l.paper==="canvas"?"canvas":"photo";
 function priceOf(o){
-  const print=o.service!=="Photo Restoration",restoring=o.service!=="Photo Printing",missing=new Set(),parts={printing:0,scanning:0,restoration:0};
-  for(const l of linesOf(o)){
-    const area=areaOf(l);
-    if(!area&&(print||l.scan))missing.add("the custom width and height");
-    /* each print is rounded to the cent before it is multiplied by the copies */
-    if(print)parts.printing+=cents(area*rate(l.paper))*l.qty;
-    if(l.scan)parts.scanning+=scanUnits(area)*rate("scan");
-    if(restoring){if(l.restore)parts.restoration+=l.restore*rate("restore");else missing.add("the restoration time")}
-  }
+  const j=jobOf(o),missing=new Set(),parts={printing:0,scanning:0,restoration:0};
+  for(const [list,part,kind] of [[j.prints,"printing",printKind],[j.scans,"scanning",()=>"scan"]])
+    for(const l of list){
+      if(!areaOf(l))missing.add("the custom width and height");
+      else parts[part]=cents(parts[part]+unitPrice(kind(l),l)*whole(l.qty));
+    }
+  if(o.service!=="Photo Printing"){
+    if(!j.restores.length||j.restores.some(r=>!+r.time))missing.add("the restoration time");
+    for(const r of j.restores)parts.restoration=cents(parts.restoration+(+r.time||0)*rate("restore")*whole(r.qty));
+  }else if(!j.prints.length&&!j.scans.length)missing.add("a print or scan size");
   return{total:cents(parts.printing+parts.scanning+parts.restoration),parts,missing:[...missing]};
 }
 /* a job is late until it is ready for pickup */
@@ -155,13 +195,10 @@ function waNumber(phone){
 }
 /* each charge behind the price, for the summary and the printed sheets */
 function itemsOf(o){
-  const print=o.service!=="Photo Restoration",restoring=o.service!=="Photo Printing",items=[];
-  linesOf(o).forEach((l,i)=>{
-    const area=areaOf(l),who=o.photos.length?`Photo ${i+1} · `:"",size=area?sizeText(l):"custom size";
-    if(print&&area)items.push({part:"printing",label:`${who}${size} ${l.paper==="canvas"?"canvas":"photo paper"}${l.qty>1?` ×${l.qty}`:""}`,amount:cents(cents(area*rate(l.paper))*l.qty)});
-    if(l.scan&&area)items.push({part:"scanning",label:`${who}${size}, ${scanUnits(area)} unit${scanUnits(area)>1?"s":""}`,amount:cents(scanUnits(area)*rate("scan"))});
-    if(restoring&&l.restore)items.push({part:"restoration",label:`${who}${tier(l.restore)}`,amount:cents(l.restore*rate("restore"))});
-  });
+  const j=jobOf(o),items=[],times=q=>whole(q)>1?` ×${whole(q)}`:"",name=l=>areaOf(l)?sizeText(l):"custom size";
+  for(const l of j.prints)if(areaOf(l))items.push({part:"printing",label:`${name(l)} ${l.paper==="canvas"?"canvas":"photo paper"}${times(l.qty)}`,amount:cents(unitPrice(printKind(l),l)*whole(l.qty))});
+  for(const l of j.scans)if(areaOf(l)){const u=scanUnits(areaOf(l));items.push({part:"scanning",label:`${name(l)}${ownPrice("scan",l)===undefined?`, ${u} unit${u>1?"s":""}`:""}${times(l.qty)}`,amount:cents(unitPrice("scan",l)*whole(l.qty))})}
+  for(const r of j.restores)if(+r.time)items.push({part:"restoration",label:`${tier(+r.time)}${times(r.qty)}`,amount:cents(r.time*rate("restore")*whole(r.qty))});
   return items;
 }
 const percent=v=>Math.min(100,Math.max(0,+v||0));
@@ -180,7 +217,7 @@ const vatName=t=>`VAT (${t.rate}%${t.included?", included":""})`;
 function linesHTML(o){
   const t=totalsOf(o),items=itemsOf(o);
   return Object.entries(PARTS).map(([k,name])=>{
-    const mine=items.filter(i=>i.part===k),wanted=k==="printing"?o.service!=="Photo Restoration":k==="restoration"?o.service!=="Photo Printing":linesOf(o).some(l=>l.scan);
+    const mine=items.filter(i=>i.part===k),wanted=k==="printing"?o.service!=="Photo Restoration":k==="restoration"?o.service!=="Photo Printing":jobOf(o).scans.length>0;
     const hint=!mine.length&&wanted?`<div class="ln sub soon"><span>${k==="restoration"?`Choose the time, from ${esc(money(rate("restore")))}`:"Enter the width and height"}</span></div>`:"";
     return `<div class="part${mine.length?"":" off"}"><div class="ln"><span>${name}</span><span>${esc(money(t.parts[k]))}</span></div>${mine.map(i=>`<div class="ln sub"><span>${esc(i.label)}</span><span>${esc(money(i.amount))}</span></div>`).join("")}${hint}</div>`;
   }).join("");
@@ -205,9 +242,13 @@ async function printSheet(o,kind){
   const head=`<header><div><h1>${esc(state.shopName||"Photo Lab Desk")}</h1><p>${esc(state.shopContact)}</p></div><div class="r"><b>${kind==="ticket"?"Workshop ticket":o.status<2?"Quote":"Invoice"}</b><h2>${esc(o.id)}</h2><p>${nice(o.received)}</p></div></header>
     <p><b>Customer:</b> ${esc(o.name)}${o.phone?` · ${esc(o.phone)}`:""}<br><b>Branch:</b> ${esc(o.branch)||"—"}<br><b>Due:</b> ${o.due?nice(o.due):"—"}<br><b>Job:</b> ${esc(o.service)}, ${esc(sizeSummary(o))}</p>`;
   let body;
-  if(kind==="ticket"){
+  const extras=`${framingLines(o).length?`<p><b>Framing</b><br>${framingLines(o).map(([l,v])=>`${l}: ${esc(v)}`).join("<br>")}</p>`:""}${o.notes?`<p class="pre"><b>Notes</b><br>${esc(o.notes)}</p>`:""}`;
+  if(kind==="ticket"&&Array.isArray(o.prints)){
+    const j=jobOf(o),row=(work,size,qty)=>`<tr><td>${work}</td><td>${esc(size)}</td><td>${whole(qty)}</td></tr>`;
+    body=`<table><tr><th>Work</th><th>Size</th><th>Copies</th></tr>${j.prints.map(l=>row(l.paper==="canvas"?"Print on canvas":"Print on photo paper",sizeText(l),l.qty)).join("")}${j.scans.map(l=>row("Scan",sizeText(l),l.qty)).join("")}${j.restores.map(r=>row("Restore: "+(+r.time?tier(+r.time):"time not chosen"),"—",r.qty)).join("")}</table><p>${o.photos.map(p=>`<img src="${esc(src(p.ref,"thumb"))}" alt="">`).join("")}</p>${extras}`;
+  }else if(kind==="ticket"){
     const printing=o.service!=="Photo Restoration";
-    body=`<table><tr><th>Photo</th><th>Size</th><th>Copies</th><th>Work</th></tr>${linesOf(o).map((l,i)=>`<tr><td>${o.photos[i]?`<img src="${esc(src(o.photos[i].ref,"thumb"))}" alt="">`:""} ${i+1}</td><td>${esc(sizeText(l))}</td><td>${l.qty}</td><td>${[printing?(l.paper==="canvas"?"Print on canvas":"Print on photo paper"):"",o.service!=="Photo Printing"&&l.restore?"Restore: "+tier(l.restore):"",l.scan?"Scan original":""].filter(Boolean).join("<br>")}</td></tr>`).join("")}</table>${framingLines(o).length?`<p><b>Framing</b><br>${framingLines(o).map(([l,v])=>`${l}: ${esc(v)}`).join("<br>")}</p>`:""}${o.notes?`<p class="pre"><b>Notes</b><br>${esc(o.notes)}</p>`:""}`;
+    body=`<table><tr><th>Photo</th><th>Size</th><th>Copies</th><th>Work</th></tr>${linesOf(o).map((l,i)=>`<tr><td>${o.photos[i]?`<img src="${esc(src(o.photos[i].ref,"thumb"))}" alt="">`:""} ${i+1}</td><td>${esc(sizeText(l))}</td><td>${l.qty}</td><td>${[printing?(l.paper==="canvas"?"Print on canvas":"Print on photo paper"):"",o.service!=="Photo Printing"&&l.restore?"Restore: "+tier(l.restore):"",l.scan?"Scan original":""].filter(Boolean).join("<br>")}</td></tr>`).join("")}</table>${extras}`;
   }else{
     body=`<table>${itemised(o).map(([l,v])=>`<tr><td>${esc(l)}</td><td class="r">${esc(minus(v))}</td></tr>`).join("")}<tr class="total"><td>Total</td><td class="r">${esc(money(o.cost))}</td></tr>${+o.deposit?`<tr><td>Deposit paid</td><td class="r">${esc(money(o.deposit))}</td></tr><tr class="total"><td>Balance due</td><td class="r">${esc(money(balanceOf(o)))}</td></tr>`:""}</table>`;
   }
@@ -264,6 +305,12 @@ function customers(except){
     /* the newest order gives the current spelling and branch */
     c.email=o.email||c.email||"";c.name=o.name||c.name||"";c.phone=o.phone||c.phone||"";c.branch=o.branch||c.branch||"";
     c.orders.unshift(o);found.set(key,c);
+  }
+  /* the database has the last word on spelling and contact details */
+  for(const a of state.clients){
+    const key=customerKey(a);if(!key)continue;
+    const c=found.get(key)||{key,orders:[],branch:""};
+    found.set(key,Object.assign(c,{id:a.id,name:a.name,phone:a.phone||"",email:a.email||""}));
   }
   return [...found.values()];
 }
@@ -374,8 +421,8 @@ function renderDetail(id){
     <div class="glass panel facts ${rise(4)}">
       ${fact("wrench","Service",esc(o.service))}
       ${fact("ruler","Sizes and copies",esc(sizeSummary(o)))}
-      ${o.service!=="Photo Printing"&&linesOf(o).some(l=>l.restore)?fact("spark","Restoration",esc([...new Set(linesOf(o).filter(l=>l.restore).map(l=>tier(l.restore)))].join("; "))):""}
-      ${linesOf(o).some(l=>l.scan)?fact("upload","Scanning",`${linesOf(o).filter(l=>l.scan).length} original(s)`):""}
+      ${jobOf(o).restores.some(r=>+r.time)?fact("spark","Restoration",esc(jobOf(o).restores.filter(r=>+r.time).map(r=>tier(+r.time)+(whole(r.qty)>1?` ×${whole(r.qty)}`:"")).join("; "))):""}
+      ${jobOf(o).scans.length?fact("upload","Scanning",esc(jobOf(o).scans.map(l=>`${sizeText(l)} ×${whole(l.qty)}`).join(", "))):""}
       ${fact("calendar","Order date",nice(o.received))}
       ${fact("clock","Due",`<span class="${late(o)?"bad":dueToday(o)?"soon":""}">${o.due?nice(o.due):"—"}</span>`)}
       ${fact("bag","Collected",o.status===3?nice(o.given):"Outstanding")}
@@ -389,9 +436,9 @@ function renderDetail(id){
 }
 
 function route(){
-  const h=location.hash.slice(1),m=h.match(/^order-(\d{4}-\d+)$/),app=h==="appearance",prices=h==="prices",report=h==="report";
-  $("v-orders").hidden=!!m||app||prices||report;$("v-report").hidden=!report;$("v-prices").hidden=!prices;$("v-detail").hidden=!m;$("v-appearance").hidden=!app;
-  seg($("nav"),app?3:prices?2:report?1:0);
+  const h=location.hash.slice(1),m=h.match(/^order-(\d{4}-\d+)$/),app=h==="appearance",prices=h==="prices",report=h==="report",people=h==="customers";
+  $("v-orders").hidden=!!m||app||prices||report||people;$("v-report").hidden=!report;$("v-customers").hidden=!people;$("v-prices").hidden=!prices;$("v-detail").hidden=!m;$("v-appearance").hidden=!app;
+  seg($("nav"),app?4:prices?3:people?2:report?1:0);
   if(!booted)return;
   syncBackup();
   if(h!==lastRoute){
@@ -402,7 +449,7 @@ function route(){
   if(!state.ready)return;
   if(prices)syncPrices();
   if(app||prices)return;
-  if(report)renderReport();else if(m)renderDetail(m[1]);else renderList();
+  if(people)renderCustomers();else if(report)renderReport();else if(m)renderDetail(m[1]);else renderList();
 }
 const go=h=>{if(location.hash.slice(1)===h)route();else location.hash=h};
 let toastT;
@@ -454,15 +501,12 @@ addEventListener("keydown",e=>{
 });
 
 /* ---------- form ---------- */
-const FIELDS=["email",...FRAMING,"deposit","discountPct","taxPct","vatMode","name","branch","phone","service","size","qty","paper","restore","scan","cw","ch","cost","status","received","due","given","notes"];
+const FIELDS=["email",...FRAMING,"deposit","discountPct","taxPct","vatMode","name","branch","phone","service","cost","status","received","due","given","notes"];
 let pending=[];
 /* manual: staff typed the cost. filled: the box holds a figure from the price list */
 let manual=false,filled=false;
 let editing=null,busy=false;
 $("branch").innerHTML='<option value="">Choose a branch</option>'+BRANCHES.map(b=>`<option>${b}</option>`).join("");
-$("size").innerHTML=SIZES.concat("Custom").map(s=>`<option>${s}</option>`).join("");
-const restoreOptions=(first,chosen)=>`<option value="">${first}</option>`+Array.from({length:16},(_,i)=>`<option value="${i+1}"${+chosen===i+1?" selected":""}>${tier(i+1)}</option>`).join("");
-$("restore").innerHTML=restoreOptions("Choose the time");
 $("consultant").innerHTML='<option value="">Choose</option>'+CONSULTANTS.map(n=>`<option>${n}</option>`).join("");
 $("status").innerHTML=STATUS.map((s,i)=>`<option value="${i}">${s}</option>`).join("");
 
@@ -477,17 +521,43 @@ function formatPhone(v){
 function drawZone(){
   const n=pending.length,full=n>=MAX_PHOTOS,printing=$("service").value!=="Photo Restoration",restoring=$("service").value!=="Photo Printing";
   const opts=(first,list,chosen)=>`<option value="">${first}</option>`+list.map(([v,l])=>`<option value="${v}"${chosen===v?" selected":""}>${l}</option>`).join("");
-  const pick=(p,i,key,label,options)=>`<select class="field wide" data-p="${key}" data-i="${i}" aria-label="${label} for photo ${i+1}">${options}</select>`;
   $("dz").innerHTML=`<label class="drop${full?" full":""}" data-zone><input type="file" id="files" accept="image/*" multiple aria-label="Photos"${full?" disabled":""}>${icon("upload")}<b>${full?`All ${MAX_PHOTOS} photos added`:n?"Add more photos":"Add photos or artwork"}</b><small>${full?"Remove one to add another":`Drop, paste or click to choose. ${n} of ${MAX_PHOTOS} added`}</small></label>
-  <div class="picks">${pending.map((p,i)=>`<div class="pick"><div class="ph"><img src="${esc(p.url||src(p.ref,"thumb"))}" alt="Photo ${i+1}"><i>${i+1}</i><button type="button" data-clear="${i}" aria-label="Remove photo ${i+1}">${icon("x")}</button></div>
-    <select class="field" data-p="size" data-i="${i}" aria-label="Size of photo ${i+1}">${opts($("size").value,SIZES.concat("Custom").map(s=>[s,s]),p.size)}</select>
-    <input class="field" type="number" min="1" max="999" step="1" data-p="qty" data-i="${i}" value="${esc(p.qty)}" placeholder="${esc($("qty").value||1)}" aria-label="Copies of photo ${i+1}" title="Copies">
-    ${p.size==="Custom"?`<input class="field" type="number" min="0.1" step="0.1" data-p="cw" data-i="${i}" value="${esc(p.cw)}" placeholder="W" aria-label="Width of photo ${i+1}"><input class="field" type="number" min="0.1" step="0.1" data-p="ch" data-i="${i}" value="${esc(p.ch)}" placeholder="H" aria-label="Height of photo ${i+1}">`:""}
-    ${printing?pick(p,i,"paper","Paper",opts($("paper").value==="canvas"?"Canvas (order)":"Photo paper (order)",[["photo","Photo paper"],["canvas","Canvas"]],p.paper)):""}
-    ${restoring?pick(p,i,"restore","Restoration time",restoreOptions("Time: as order",p.restore)):""}
-    ${pick(p,i,"scan","Scanning",opts($("scan").value?"Scan (order)":"No scan (order)",[["yes","Scan"],["no","No scan"]],p.scan))}</div>`).join("")}</div>`;
+  <div class="picks">${pending.map((p,i)=>`<div class="pick"><div class="ph"><img src="${esc(p.url||src(p.ref,"thumb"))}" alt="Photo ${i+1}"><i>${i+1}</i><button type="button" data-clear="${i}" aria-label="Remove photo ${i+1}">${icon("x")}</button></div></div>`).join("")}</div>`;
 }
-const draft=()=>({...Object.fromEntries(["service","size","cw","ch","qty","paper","restore","scan","discountPct","taxPct","vatMode"].map(f=>[f,$(f).value])),photos:pending});
+/* ---------- the print, scan and restoration lines in the form ---------- */
+let job={prints:[],scans:[],restores:[]};
+const LINE={prints:"Print",scans:"Scan",restores:"Restoration"};
+const newLine=list=>list==="restores"?{time:"",qty:1}:{size:job[list].at(-1)?.size||job.prints.at(-1)?.size||"4×6",cw:"",ch:"",qty:1,...(list==="prints"?{paper:job.prints.at(-1)?.paper||"photo"}:{})};
+/* only a line that was just added slides in */
+function drawLines(added){
+  const option=(value,label,chosen)=>`<option value="${value}"${String(chosen)===String(value)?" selected":""}>${label}</option>`;
+  for(const list of Object.keys(LINE))$("l-"+list).innerHTML=job[list].map((l,i)=>{
+    const at=`data-list="${list}" data-i="${i}"`,label=what=>`aria-label="${LINE[list]} ${what} ${i+1}"`;
+    const first=list==="restores"
+      ?`<select class="field grow" ${at} data-k="time" ${label("time")}>${option("","Choose the time",l.time)}${Array.from({length:16},(_,n)=>option(n+1,`${tier(n+1)} · ${esc(money((n+1)*rate("restore")))}`,l.time)).join("")}</select>`
+      :`<select class="field grow" ${at} data-k="size" ${label("size")}>${SIZES.concat("Custom").map(s=>option(s,s,l.size)).join("")}</select>${l.size==="Custom"?["cw","ch"].map(k=>`<input class="field num" type="number" min="0.1" step="0.1" ${at} data-k="${k}" value="${esc(l[k])}" placeholder="${k==="cw"?"W":"H"}" ${label(k==="cw"?"width":"height")}>`).join(""):""}`;
+    const paper=list==="prints"?`<select class="field" ${at} data-k="paper" ${label("paper")}>${option("photo","Photo paper",l.paper)}${option("canvas","Canvas",l.paper)}</select>`:"";
+    return `<div class="line${added===list&&i===job[list].length-1?" added":""}">${first}<input class="field num" type="number" min="1" max="999" step="1" ${at} data-k="qty" value="${esc(l.qty)}" title="How many" ${label("copies")}>${paper}<b class="amount"></b><button type="button" class="btn square" data-drop="${list}" data-i="${i}" ${label("remove")}>${icon("x")}</button></div>`;
+  }).join("");
+}
+function lineAmounts(){
+  for(const list of Object.keys(LINE))[...$("l-"+list).querySelectorAll(".amount")].forEach((el,i)=>{
+    const l=job[list][i],ready=list==="restores"?+l.time:areaOf(l);
+    el.textContent=!ready?"—":money(cents((list==="restores"?l.time*rate("restore"):unitPrice(list==="scans"?"scan":printKind(l),l))*whole(l.qty)));
+  });
+}
+$("jobs").addEventListener("input",e=>{
+  const d=e.target.dataset;if(!d.k)return;
+  job[d.list][+d.i][d.k]=e.target.value;
+  if(d.k==="size"){drawLines();$("jobs").querySelector(`[data-list="${d.list}"][data-i="${d.i}"][data-k="size"]`).focus()}
+  refreshPrice();
+});
+$("jobs").addEventListener("click",e=>{
+  const b=e.target.closest("[data-add],[data-drop]");if(!b)return;
+  if(b.dataset.add)job[b.dataset.add].push(newLine(b.dataset.add));else job[b.dataset.drop].splice(+b.dataset.i,1);
+  drawLines(b.dataset.add);refreshPrice();
+});
+const draft=()=>({...Object.fromEntries(["service","discountPct","taxPct","vatMode"].map(f=>[f,$(f).value])),...job,photos:pending});
 /* fills the cost from the price list unless staff have typed their own */
 function suggest(){
   const name=$("name").value.trim().toLowerCase(),phone=$("phone").value,digits=phone.replace(/\D/g,"");
@@ -495,7 +565,7 @@ function suggest(){
   const known=all.find(c=>digits.length>=7&&c.key===waNumber(phone))||all.find(c=>digits.length<7&&name&&c.name.toLowerCase()===name&&c.picked);
   if(known){
     const n=known.orders.length;
-    el.innerHTML=`<div class="past"><small>Returning customer: ${n} past order${n>1?"s":""}${known.name.toLowerCase()!==name?` as ${esc(known.name)}`:""}</small>${known.orders.slice(0,4).map(o=>`<div>${pastLine(o)}</div>`).join("")}</div>`;
+    el.innerHTML=`<div class="past"><small>${n?`Returning customer: ${n} past order${n>1?"s":""}`:"Saved customer"}${known.name.toLowerCase()!==name?` as ${esc(known.name)}`:""}</small>${known.orders.slice(0,4).map(o=>`<div>${pastLine(o)}</div>`).join("")}</div>`;
     return;
   }
   const matches=editing?[]:all.filter(c=>(name.length>=2&&c.name.toLowerCase().includes(name))||(digits.length>=3&&c.phone.replace(/\D/g,"").includes(digits))).slice(-4).reverse();
@@ -516,7 +586,7 @@ function refreshPrice(changed=true){
   if(missing.length)hint.textContent=`Choose ${missing.join(" and ")} to work out the price, or type the cost.`;
   else if($("cost").value!==""&&+$("cost").value===total)hint.textContent="";
   else hint.innerHTML=`Price list says ${esc(money(total))}. <button type="button" class="link" id="useprice">Use it</button>`;
-  drawSummary(d);
+  lineAmounts();drawSummary(d);
 }
 function drawSummary(d=draft()){
   const t=totalsOf(d),typed=$("cost").value,byHand=typed!==""&&(t.missing.length||+typed!==t.total);
@@ -536,8 +606,8 @@ function drawSummary(d=draft()){
 const syncCollection=()=>{$("collection").value=$("status").value==="3"?"collected":"outstanding"};
 /* shows only the choices the service needs */
 function showService(){
-  $("paperwrap").hidden=$("service").value==="Photo Restoration";
-  $("restorewrap").hidden=$("service").value==="Photo Printing";
+  $("sec-prints").hidden=$("service").value==="Photo Restoration";
+  $("sec-restores").hidden=$("service").value==="Photo Printing";
 }
 $("pricehint").onclick=e=>{if(e.target.id==="useprice"){manual=false;refreshPrice()}};
 $("cost").oninput=()=>{manual=$("cost").value!=="";filled=false;refreshPrice(false)};
@@ -545,16 +615,12 @@ $("deposit").oninput=()=>drawSummary();
 for(const id of ["discountPct","taxPct"])$(id).oninput=()=>refreshPrice();
 $("vatseg").onclick=e=>{const b=e.target.closest("[data-vat]");if(b){$("vatMode").value=b.dataset.vat;refreshPrice()}};
 $("itemised").onchange=()=>store.settings({itemised:$("itemised").checked}).catch(err=>toast(why(err)));
-$("service").onchange=()=>{showService();drawZone();refreshPrice()};
-for(const id of ["paper","restore","scan"])$(id).onchange=()=>{drawZone();refreshPrice()};
-for(const id of ["cw","ch"])$(id).oninput=()=>refreshPrice();
-$("qty").oninput=()=>{for(const i of $("dz").querySelectorAll('[data-p="qty"]'))i.placeholder=$("qty").value||1;refreshPrice()};
-$("dz").addEventListener("input",e=>{
-  const d=e.target.dataset;if(!d.p)return;
-  pending[+d.i][d.p]=e.target.value;
-  if(d.p==="size")drawZone();
-  refreshPrice();
-});
+$("service").onchange=()=>{
+  const print=$("service").value!=="Photo Restoration",restoring=$("service").value!=="Photo Printing";
+  if(print&&!job.prints.length)job.prints.push(newLine("prints"));
+  if(restoring&&!job.restores.length)job.restores.push(newLine("restores"));
+  showService();drawLines();refreshPrice();
+};
 const TYPES={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","image/bmp":"bmp"};
 /* the original file is kept at full size; lists and the order page use smaller copies */
 async function shrink(file,max,quality){
@@ -574,7 +640,7 @@ async function takeFiles(files){
       const thumb=await shrink(file,240,.85);
       /* two drops can overlap, so the limit is checked again */
       if(chosen.length>=MAX_PHOTOS){over++;continue}
-      chosen.push({file,ext,thumb,url:URL.createObjectURL(file),size:"",cw:"",ch:"",qty:"",paper:"",restore:"",scan:""});
+      chosen.push({file,ext,thumb,url:URL.createObjectURL(file)});
     }catch{skipped++}
     if(pending!==chosen)return; /* the form was reopened meanwhile */
     drawZone();refreshPrice();
@@ -585,19 +651,16 @@ async function takeFiles(files){
 function openForm(id,from){
   if(!state.ready||!$("form").hidden)return;
   editing=id?state.orders.find(o=>o.id===id):null;
-  const o=editing?{discountPct:"",taxPct:"",vatMode:"add",...editing,deposit:editing.deposit||""}:from||{email:"",deposit:"",...Object.fromEntries(FRAMING.map(k=>[k,""])),discountPct:"",taxPct:state.taxPct,vatMode:state.vatMode,name:"",branch:"",phone:"",service:"Photo Printing",size:"4×6",cw:"",ch:"",cost:"",status:0,received:today(),due:"",given:"",notes:"",qty:1,paper:"photo",restore:"",scan:"",manualCost:false};
+  const o=editing?{discountPct:"",taxPct:"",vatMode:"add",...editing,deposit:editing.deposit||""}:from||{email:"",deposit:"",...Object.fromEntries(FRAMING.map(k=>[k,""])),discountPct:"",taxPct:state.taxPct,vatMode:state.vatMode,name:"",branch:"",phone:"",service:"Photo Printing",prints:[{size:"4×6",cw:"",ch:"",qty:1,paper:"photo"}],scans:[],restores:[],cost:"",status:0,received:today(),due:"",given:"",notes:"",manualCost:false};
   FIELDS.forEach(f=>$(f).value=o[f]);
   syncCollection();$("depositl").textContent=`Deposit paid (${state.cur})`;
-  /* the choices carry today's prices */
-  $("restore").innerHTML=`<option value="">Choose the time</option>`+Array.from({length:16},(_,i)=>`<option value="${i+1}">${tier(i+1)} · ${esc(money((i+1)*rate("restore")))}</option>`).join("");
-  $("restore").value=o.restore;
-  $("scan").options[1].textContent=`Scan each original · ${money(rate("scan"))} per 8×10`;
   $("itemised").checked=state.itemised;
-  pending=(o.photos||[]).map(p=>({paper:"",restore:"",scan:"",...p}));showService();drawZone();
+  job=structuredClone(jobOf(o));
+  pending=(o.photos||[]).map(p=>({...p}));showService();drawLines();drawZone();
   manual=!!o.manualCost;filled=!manual&&o.cost!=="";
   $("ftitle").textContent=editing?"Edit order "+editing.id:"New order";
   $("fnum").textContent=editing?"The order number can't be changed.":"The order number is assigned when you save, based on the year received.";
-  $("costl").textContent=`Cost (${state.cur})`;$("custom").hidden=o.size!=="Custom";$("ferr").textContent="";
+  $("costl").textContent=`Cost (${state.cur})`;$("ferr").textContent="";
   lastFocus=document.activeElement;
   $("form").hidden=false;lock();
   document.querySelector("#form .body").scrollTop=0;
@@ -611,7 +674,6 @@ function openForm(id,from){
 }
 $("phone").oninput=e=>{if(e.inputType!=="deleteContentBackward")e.target.value=formatPhone(e.target.value);suggest()};
 $("name").oninput=suggest;
-$("size").onchange=()=>{$("custom").hidden=$("size").value!=="Custom";drawZone();refreshPrice()};
 $("status").onchange=()=>{if($("status").value==="3"){$("given").value||=today()}else $("given").value="";syncCollection()};
 $("collection").onchange=()=>{$("status").value=$("collection").value==="collected"?"3":"2";$("status").onchange()};
 /* the date is optional, so clearing it leaves a collected order collected */
@@ -629,12 +691,11 @@ $("f").onsubmit=async e=>{
   if(!v.branch)return fail("Choose the branch the job came from.");
   if((v.phone||!v.email)&&v.phone.replace(/\D/g,"").length<7)return fail("Enter a telephone number with at least 7 digits, or an email.");
   if(v.email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.email))return fail("Check the email address.");
-  if(v.size==="Custom"&&!(v.cw>0&&v.ch>0))return fail("Enter both the custom width and height.");
-  const whole=q=>Number.isInteger(+q)&&+q>=1&&+q<=999;
-  if(!whole(v.qty||1))return fail("Copies must be a whole number from 1 to 999.");
-  for(const [i,p] of pending.entries()){
-    if(p.qty!==""&&!whole(p.qty))return fail(`Photo ${i+1}: copies must be a whole number from 1 to 999.`);
-    if(p.size==="Custom"&&!(p.cw>0&&p.ch>0))return fail(`Photo ${i+1}: enter the custom width and height.`);
+  const lines=jobOf({service:v.service,...job,prints:job.prints});
+  for(const list of Object.keys(LINE))for(const [i,l] of lines[list].entries()){
+    const q=+l.qty,at=`${LINE[list]} line ${i+1}`;
+    if(!(Number.isInteger(q)&&q>=1&&q<=999))return fail(`${at}: the number must be a whole number from 1 to 999.`);
+    if(l.size==="Custom"&&!(l.cw>0&&l.ch>0))return fail(`${at}: enter the custom width and height.`);
   }
   if([v.discountPct,v.taxPct].some(p=>p!==""&&!(+p>=0&&+p<=100)))return fail("Discount and VAT are percentages from 0 to 100.");
   if(v.cost===""||!(+v.cost>=0))return fail("Enter the cost (0 or more).");
@@ -645,11 +706,13 @@ $("f").onsubmit=async e=>{
   if(v.given&&v.given<v.received)return fail("Date collected can't be earlier than the order date.");
   busy=true;$("save").disabled=true;$("save").textContent="Saving…";fail("");
   try{
-    const o={...v,cost:Math.round(+v.cost*100)/100,deposit:Math.round((+v.deposit||0)*100)/100,status:+v.status,qty:+v.qty||1,manualCost:manual,sample:false,updatedAt:Date.now(),photos:[]};
+    const o={...v,cost:Math.round(+v.cost*100)/100,deposit:Math.round((+v.deposit||0)*100)/100,status:+v.status,...structuredClone(lines),manualCost:manual,sample:false,updatedAt:Date.now(),photos:[]};
     for(const p of pending){
       if(p.file){p.ref=await store.upload(p);delete p.file}
-      o.photos.push({ref:p.ref,size:p.size,cw:p.cw,ch:p.ch,qty:p.qty,paper:p.paper,restore:p.restore,scan:p.scan});
+      o.photos.push({ref:p.ref});
     }
+    /* the first size is what the order list sorts by */
+    const first=o.prints[0]||o.scans[0];Object.assign(o,{size:first?.size||"",cw:first?.cw||"",ch:first?.ch||""});
     const old=editing;let id;
     if(old){id=old.id;await store.update(id,{...o,year:old.year,seq:old.seq})}
     else id=await store.create(o);
@@ -691,7 +754,7 @@ document.addEventListener("click",async e=>{
   else if(d.folder){
     const o=state.orders.find(a=>a.id===d.folder);if(!o)return;
     /* size and copies go in the file name, ready for printing */
-    const files=o.photos.map((p,i)=>{const l=lineFor(p,o);return{name:p.ref,label:`photo-${i+1}-${sizeText(l).replace("×","x").replace(/[^0-9x.]/g,"").replace(/\.{2,}/g,".")}${l.paper==="canvas"&&o.service!=="Photo Restoration"?"-canvas":""}-x${l.qty}`}}).filter(f=>!f.name.startsWith("sample:"));
+    const files=o.photos.map((p,i)=>{const l=lineFor(p,o);return{name:p.ref,label:Array.isArray(o.prints)?`photo-${i+1}`:`photo-${i+1}-${sizeText(l).replace("×","x").replace(/[^0-9x.]/g,"").replace(/\.{2,}/g,".")}${l.paper==="canvas"&&o.service!=="Photo Restoration"?"-canvas":""}-x${l.qty}`}}).filter(f=>!f.name.startsWith("sample:"));
     try{await invoke("order_folder",{id:o.id,files})}catch(err){toast(why(err))}
   }
   else if(d.del){
@@ -942,16 +1005,24 @@ function showPrices(){
   if(!view.firstChild){
     const field=(key,label,unit)=>`<label><span>${label}</span><input class="field" type="number" min="0" step="0.01" inputmode="decimal" data-rate="${key}" aria-label="${label}"><small class="muted">${unit}</small></label>`;
     view.innerHTML=card("Rates","money",`<div class="grid four rates">${field("photo","Photo paper","per square inch")}${field("canvas","Archival canvas","per square inch")}${field("scan","Scanning","per 8×10 or part of one")}${field("restore","Restoration","per 30 minutes or part")}</div>`,`<span class="muted" id="curtag"></span>`)
-      +card("Price list","ruler",`<div class="prices" id="table"></div><p class="muted">Worked out from the rates above. Custom sizes are priced the same way.</p><h3 class="mid">Restoration and retouching</h3><div class="prices two" id="tiers"></div>`)
+      +card("Price list","ruler",`<div class="prices" id="table"></div><p class="muted">Grey figures come from the rates above. Type your own price for any size, or clear it to go back. Saved orders keep the price they were given.</p><h3 class="mid">Restoration and retouching</h3><div class="prices two" id="tiers"></div>`)
       +card("VAT and printed sheets","note",`<div class="grid"><label><span>VAT % on new orders</span><input class="field" type="number" min="0" max="100" step="0.1" data-shop="taxPct" placeholder="0"></label><label><span>VAT is</span><select class="field" data-shop="vatMode"><option value="add">Added to prices</option><option value="included">Already in prices</option></select></label>
         <label><span>Shop name on sheets</span><input class="field" maxlength="60" data-shop="shopName"></label><label><span>Phone or address on sheets</span><input class="field" maxlength="120" data-shop="shopContact"></label></div>`)
       +card("WhatsApp: order ready","chat",`<textarea id="message" class="field" rows="3" maxlength="600" aria-label="Order ready message"></textarea>
         <p class="muted">{name}, {order}, {branch}, {total} and {balance} are filled in for each order.</p><p class="bubble" id="bubble"></p>`)
       +card("WhatsApp quote","chat",`<textarea id="quote" class="field" rows="6" maxlength="600" aria-label="Quote message"></textarea>
         <p class="muted">Also fills in {job} and {breakdown}. The breakdown is left out if you changed the cost by hand.</p><p class="bubble" id="qbubble"></p>`);
+    $("table").innerHTML="<b>Size</b><b>Photo paper</b><b>Canvas</b><b>Scanning</b>"+SIZES.map(s=>`<span>${s}</span>`+[["photo","photo paper"],["canvas","canvas"],["scan","scanning"]].map(([k,l])=>`<input class="field" type="number" min="0" step="0.01" inputmode="decimal" data-size="${s}" data-kind="${k}" aria-label="${s} ${l} price">`).join("")).join("");
     view.addEventListener("change",async e=>{
-      const key=e.target.dataset.rate,shop=e.target.dataset.shop;
+      const key=e.target.dataset.rate,shop=e.target.dataset.shop,{size,kind}=e.target.dataset;
       try{
+        if(size){
+          const sizePrices=structuredClone(state.sizePrices),v=e.target.value.trim();
+          sizePrices[size]={...sizePrices[size]};
+          if(v===""||!(+v>=0))delete sizePrices[size][kind];else sizePrices[size][kind]=cents(+v);
+          if(!Object.keys(sizePrices[size]).length)delete sizePrices[size];
+          await store.settings({sizePrices});syncPrices();toast("Price saved");return;
+        }
         if(shop){await store.settings({[shop]:e.target.value.trim()});toast("Saved");return}
         if(key){
           const rates={...state.rates},v=e.target.value.trim();
@@ -981,7 +1052,11 @@ function syncPrices(){
   if(!$("v-prices").firstChild)return;
   $("curtag").textContent=state.cur;
   for(const i of $("v-prices").querySelectorAll("[data-rate]"))if(i!==document.activeElement)i.value=rate(i.dataset.rate);
-  $("table").innerHTML="<b>Size</b><b>Photo paper</b><b>Canvas</b><b>Scanning</b>"+SIZES.map(s=>{const a=areaOf({size:s});return `<span>${s}</span><span>${esc(money(cents(a*rate("photo"))))}</span><span>${esc(money(cents(a*rate("canvas"))))}</span><span>${esc(money(scanUnits(a)*rate("scan")))}</span>`}).join("");
+  for(const i of $("table").querySelectorAll("input")){
+    const {size,kind}=i.dataset;
+    i.placeholder=worked(kind,{size}).toFixed(2);
+    if(i!==document.activeElement)i.value=state.sizePrices[size]?.[kind]??"";
+  }
   $("tiers").innerHTML="<b>Level</b><b>Price</b>"+[1,2,3,4].map(n=>`<span>${tier(n)}</span><span>${esc(money(n*rate("restore")))}</span>`).join("")+`<span>Each further 30 minutes</span><span>+${esc(money(rate("restore")))}</span>`;
   for(const i of $("v-prices").querySelectorAll("[data-shop]"))if(i!==document.activeElement)i.value=state[i.dataset.shop];
   if($("message")!==document.activeElement){$("message").value=state.message||DEFAULT_MESSAGE;preview($("message").value)}
@@ -993,7 +1068,7 @@ setInterval(()=>{if(day!==today()){day=today();shownIds="";route()}},60e3);
 
 /* ---------- export, updates, window ---------- */
 $("csv").onclick=async()=>{
-  const rows=[["Order","Name","Branch","Phone","Email","Service","Size","Total price","Deposit paid","Balance due","Order date","Due","Date collected","Status","Consultant","Photos sent to frame","Finished size","Frame","Frame number","Glazing","Matting colour","Matting size","Notes"],...[...state.orders].sort(byNum).map(o=>[o.id,o.name,o.branch,o.phone,o.email,o.service,sizeSummary(o),o.cost,o.deposit,balanceOf(o),o.received,o.due,o.given,STATUS[o.status],o.consultant,o.photosSent,o.finished,o.frame,o.frameNo,o.glazing,o.matColour,o.matSize,o.notes])];
+  const rows=[["Order","Name","Branch","Phone","Email","Service","Size","Total price","Deposit paid","Balance due","Order date","Due","Date collected","Status","Consultant","Photos sent to frame","Finished size","Frame","Frame number","Glazing","Matting colour","Matting size","Notes","Scans"],...[...state.orders].sort(byNum).map(o=>[o.id,o.name,o.branch,o.phone,o.email,o.service,sizeSummary(o),o.cost,o.deposit,balanceOf(o),o.received,o.due,o.given,STATUS[o.status],o.consultant,o.photosSent,o.finished,o.frame,o.frameNo,o.glazing,o.matColour,o.matSize,o.notes,jobOf(o).scans.map(l=>`${sizeText(l)} x${whole(l.qty)}`).join("; ")])];
   await saveCSV(`orders-${today()}.csv`,rows);
 };
 async function saveCSV(name,rows){
@@ -1009,24 +1084,84 @@ const outstanding=m=>state.orders.filter(o=>!o.sample&&o.status<3&&(!m||o.receiv
 const owing=list=>list.reduce((t,o)=>t+Math.round(balanceOf(o)*100),0)/100;
 const reportCells=o=>[o.name,o.phone||o.email||"—",nice(o.received),o.consultant||"—",o.finished||sizeSummary(o),money(balanceOf(o))];
 const monthName=m=>m?new Date(m+"-15T12:00").toLocaleDateString(undefined,{month:"long",year:"numeric"}):"all months";
+let kind="all";
+const ALL=["Order","Order Date","Customer Name","Customer Contact","Job","Status","Total","Balance Due"];
+const jobs=m=>state.orders.filter(o=>!o.sample&&(!m||o.received.startsWith(m))).sort((a,b)=>a.received.localeCompare(b.received)||byNum(a,b));
+const sum=(list,of)=>list.reduce((t,o)=>t+Math.round(of(o)*100),0)/100;
+function report(){
+  const all=kind==="all",list=all?jobs(month):outstanding(month),done=list.filter(o=>o.status>=2).length;
+  const head=all?ALL:REPORT;
+  const cells=all?o=>[o.id,nice(o.received),o.name,o.phone||o.email||"—",`${o.service}: ${sizeSummary(o)}`,STATUS[o.status],money(o.cost),money(balanceOf(o))]:reportCells;
+  const raw=all?o=>[o.id,o.received,o.name,o.phone||o.email,`${o.service}: ${sizeSummary(o)}`,STATUS[o.status],o.cost,balanceOf(o)]:o=>[o.name,o.phone||o.email,o.received,o.consultant,o.finished||sizeSummary(o),balanceOf(o)];
+  const label=all?`Total jobs: ${list.length} (${done} ready or collected)`:`Total outstanding jobs: ${list.length}`;
+  const totals=all?[sum(list,o=>+o.cost),owing(list)]:[owing(list)];
+  return{all,list,head,cells,raw,label,totals,title:all?"All jobs":"Outstanding jobs"};
+}
+const table=(r,links)=>`<table><thead><tr>${r.head.map((c,i)=>`<th${i>=r.head.length-r.totals.length?' class="r"':""}>${c}</th>`).join("")}</tr></thead><tbody>${r.list.map(o=>`<tr${links?` data-go="order-${esc(o.id)}" tabindex="0"`:""}>${r.cells(o).map((v,i)=>`<td${i>=r.head.length-r.totals.length?' class="r"':""}>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody><tfoot><tr class="total"><td colspan="${r.head.length-r.totals.length}">${r.label}</td>${r.totals.map(t=>`<td class="r">${esc(money(t))}</td>`).join("")}</tr></tfoot></table>`;
 function renderReport(){
   const view=$("v-report");
   if(!view.firstChild){
-    view.innerHTML=`<div class="glass panel report rise"><div class="tools"><h2 id="rtitle"></h2><div class="spacer"></div>
+    view.innerHTML=`<div class="glass panel report rise"><div class="tools"><div class="seg" id="rkind"><span class="thumbpill"></span><button type="button" data-kind="all">All jobs</button><button type="button" data-kind="due">Outstanding</button></div><h2 id="rtitle"></h2><div class="spacer"></div>
       <input type="month" class="field" id="rmonth" aria-label="Report month"><button type="button" class="btn" id="rall"></button>
       <button type="button" class="btn" id="rprint">${icon("download")}Print / PDF</button><button type="button" class="btn" id="rcsv">CSV</button></div><div id="rbody"></div></div>`;
+    $("rkind").onclick=e=>{const b=e.target.closest("[data-kind]");if(b){kind=b.dataset.kind;renderReport()}};
     $("rmonth").onchange=()=>{month=$("rmonth").value;renderReport()};
     $("rall").onclick=()=>{month=month?"":today().slice(0,7);renderReport()};
-    $("rprint").onclick=()=>{$("print").innerHTML=`<header><div><h1>${esc(state.shopName||"Photo Lab Desk")}</h1><p>${esc(state.shopContact)}</p></div><div class="r"><b>Outstanding jobs</b><h2>${esc(monthName(month))}</h2><p>Printed ${nice(today())}</p></div></header>${reportTable(outstanding(month),false)}`;window.print()};
-    $("rcsv").onclick=()=>{const list=outstanding(month);saveCSV(`outstanding-${month||"all"}.csv`,[REPORT,...list.map(o=>[o.name,o.phone||o.email,o.received,o.consultant,o.finished||sizeSummary(o),balanceOf(o)]),[`Total outstanding jobs: ${list.length}`,"","","","",owing(list)]])};
+    $("rprint").onclick=()=>{const r=report();$("print").innerHTML=`<header><div><h1>${esc(state.shopName||"Photo Lab Desk")}</h1><p>${esc(state.shopContact)}</p></div><div class="r"><b>${r.title}</b><h2>${esc(monthName(month))}</h2><p>Printed ${nice(today())}</p></div></header>${table(r,false)}`;window.print()};
+    $("rcsv").onclick=()=>{const r=report();saveCSV(`${r.all?"jobs":"outstanding"}-${month||"all"}.csv`,[r.head,...r.list.map(r.raw),[r.label,...Array(r.head.length-1-r.totals.length).fill(""),...r.totals]])};
   }
-  const list=outstanding(month),more=month?outstanding("").length-list.length:0;
-  $("rtitle").textContent=`Outstanding jobs, ${monthName(month)}`;
+  const r=report(),more=!r.all&&month?outstanding("").length-r.list.length:0;
+  seg($("rkind"),r.all?0:1);
+  $("rtitle").textContent=monthName(month);
   if(document.activeElement!==$("rmonth"))$("rmonth").value=month;
   $("rall").textContent=month?"All months":"This month";
-  $("rbody").innerHTML=reportTable(list,true)+(list.length?"":`<p class="empty">Nothing outstanding${month?` for ${esc(monthName(month))}`:""}.</p>`)+(more?`<p class="soon">${more} more outstanding from other months. Choose All months to include ${more>1?"them":"it"}.</p>`:"");
+  $("rbody").innerHTML=table(r,true)+(r.list.length?"":`<p class="empty">No ${r.all?"jobs":"outstanding jobs"}${month?` for ${esc(monthName(month))}`:""}.</p>`)+(more?`<p class="soon">${more} more outstanding from other months. Choose All months to include ${more>1?"them":"it"}.</p>`:"");
 }
-const reportTable=(list,links)=>`<table><thead><tr>${REPORT.map(c=>`<th>${c}</th>`).join("")}</tr></thead><tbody>${list.map(o=>`<tr${links?` data-go="order-${esc(o.id)}" tabindex="0"`:""}>${reportCells(o).map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody><tfoot><tr class="total"><td colspan="5">Total outstanding jobs: ${list.length}</td><td>${esc(money(owing(list)))}</td></tr></tfoot></table>`;
+
+/* ---------- customer database ---------- */
+let editClient=null;
+function renderCustomers(){
+  const view=$("v-customers");
+  if(!view.firstChild){
+    view.innerHTML=`<form class="glass panel report" id="cform" hidden novalidate><h2 id="ctitle"></h2><div class="grid three"><label><span>Name</span><input class="field" id="cname" maxlength="80"></label><label><span>Number</span><input class="field" id="cphone" type="tel"></label><label><span>Email</span><input class="field" id="cemail" type="email" maxlength="120"></label></div>
+      <div class="tools"><p class="bad" id="cerr" role="alert"></p><div class="spacer"></div><button type="button" class="btn" id="ccancel">Cancel</button><button type="submit" class="btn primary">Save customer</button></div></form>
+      <div class="glass panel report rise"><div class="tools"><input class="field grow" id="cq" type="search" placeholder="Search by name, number or email" aria-label="Search customers"><button type="button" class="btn" id="cadd">${icon("plus")}Add customer</button><button type="button" class="btn" id="ccsv">CSV</button></div><div id="cbody"></div></div>`;
+    $("cq").oninput=renderCustomers;
+    $("cadd").onclick=()=>openClient({name:"",phone:"",email:"",orders:[]});
+    $("ccancel").onclick=()=>{editClient=null;$("cform").hidden=true};
+    $("cphone").oninput=e=>{if(e.inputType!=="deleteContentBackward")e.target.value=formatPhone(e.target.value)};
+    $("cform").onsubmit=saveClient;
+    $("ccsv").onclick=()=>saveCSV("customers.csv",[["Name","Number","Email","Orders","Total spent","Last order"],...clientList().map(c=>[c.name,c.phone,c.email,c.orders.length,sum(c.orders,o=>+o.cost),c.orders[0]?.received||""])]);
+    $("cbody").onclick=async e=>{
+      const b=e.target.closest("[data-c]");if(!b)return;
+      const c=customers().find(a=>a.key===b.dataset.key);if(!c)return;
+      if(b.dataset.c==="edit")openClient(c);
+      else if(b.dataset.c==="order"){openForm();pickCustomer(c.key)}
+      else if(await confirmBox(`Remove ${c.name} from the customer database?`))try{await store.forget(c.id);toast("Customer removed")}catch(err){toast(why(err))}
+    };
+  }
+  const q=$("cq").value.trim().toLowerCase(),digits=q.replace(/\D/g,""),all=clientList();
+  const found=all.filter(c=>!q||c.name.toLowerCase().includes(q)||(c.email||"").toLowerCase().includes(q)||(digits.length>2&&c.phone.replace(/\D/g,"").includes(digits)));
+  $("cbody").innerHTML=`<table><thead><tr><th>Name</th><th>Number</th><th>Email</th><th>Orders</th><th>Total spent</th><th>Last order</th><th></th></tr></thead><tbody>${found.slice(0,100).map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.phone)||"—"}</td><td>${esc(c.email)||"—"}</td><td>${c.orders.length}</td><td>${esc(money(sum(c.orders,o=>+o.cost)))}</td><td>${c.orders[0]?nice(c.orders[0].received):"—"}</td><td class="r"><span class="row"><button type="button" class="btn" data-c="order" data-key="${esc(c.key)}">New order</button><button type="button" class="btn square" data-c="edit" data-key="${esc(c.key)}" aria-label="Edit ${esc(c.name)}" title="Edit">${icon("edit")}</button>${c.orders.length?"":`<button type="button" class="btn square" data-c="delete" data-key="${esc(c.key)}" aria-label="Remove ${esc(c.name)}" title="Remove">${icon("trash")}</button>`}</span></td></tr>`).join("")}</tbody></table>${found.length?"":`<p class="empty">${all.length?"No customer matches that.":"No customers yet. They are saved as you take orders, or add one here."}</p>`}${found.length>100?`<p class="soon">Showing 100 of ${found.length}. Search to find the rest.</p>`:`<p class="muted">${all.length} customer${all.length===1?"":"s"}</p>`}`;
+}
+const clientList=()=>customers().filter(c=>c.id||c.orders.some(o=>!o.sample)).sort((a,b)=>a.name.localeCompare(b.name));
+function openClient(c){
+  editClient=c;
+  $("ctitle").textContent=c.name?"Edit "+c.name:"Add customer";
+  $("cname").value=c.name;$("cphone").value=c.phone;$("cemail").value=c.email||"";$("cerr").textContent="";
+  $("cform").hidden=false;$("main").scrollTop=0;$("cname").focus({preventScroll:true});
+}
+async function saveClient(e){
+  e.preventDefault();
+  const c={id:editClient.id||crypto.randomUUID(),name:$("cname").value.trim(),phone:$("cphone").value.trim(),email:$("cemail").value.trim()};
+  const fail=m=>{$("cerr").textContent=m};
+  if(!c.name)return fail("Type the customer's name.");
+  if((c.phone||!c.email)&&c.phone.replace(/\D/g,"").length<7)return fail("Enter a number with at least 7 digits, or an email.");
+  const clash=customers().find(a=>a.key===customerKey(c)&&a.key!==editClient.key);
+  if(clash)return fail(`That is already saved for ${clash.name}.`);
+  try{await store.client(c,editClient.orders.map(o=>o.id));editClient=null;$("cform").hidden=true;toast("Customer saved")}catch(err){fail(why(err))}
+}
+
 async function checkUpdate(manual){
   try{
     const up=await window.__TAURI__.updater.check();
@@ -1060,7 +1195,7 @@ function notice(t){$("notice").textContent=t;$("notice").hidden=!t}
 function receive(list,data){
   const cur=data.currency;
   state.orders=list.filter(o=>o&&Number.isInteger(o.seq)).map(upgradeOrder).map(o=>({...o,phone:String(o.phone??""),name:o.name||(o.sample&&SAMPLES[o.seq-1]?.name)||"",branch:o.branch||(o.sample&&SAMPLES[o.seq-1]?.branch)||"",notes:String(o.notes??""),size:String(o.size??""),status:[0,1,2,3].includes(o.status)?o.status:0}));
-  state.cur=cur;state.rates=data.rates||{};state.message=data.message||"";state.quote=data.quote||"";state.itemised=data.itemised!==false;state.shopName=data.shopName||"";state.shopContact=data.shopContact||"";state.taxPct=data.taxPct||"";state.vatMode=data.vatMode||"add";state.ready=true;
+  state.cur=cur;state.rates=data.rates||{};state.sizePrices=data.sizePrices||{};state.clients=data.clients||[];state.message=data.message||"";state.quote=data.quote||"";state.itemised=data.itemised!==false;state.shopName=data.shopName||"";state.shopContact=data.shopContact||"";state.taxPct=data.taxPct||"";state.vatMode=data.vatMode||"add";state.ready=true;
   if(state.backupDir!==(data.backupDir||"")){state.backupDir=data.backupDir||"";backup.error="";backup.at=null}
   syncBackup();
   if($("currency")&&document.activeElement!==$("currency"))$("currency").value=cur;

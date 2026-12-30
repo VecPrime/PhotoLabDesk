@@ -31,6 +31,7 @@
       <span class="thumbpill"></span>
       <button type="button" data-go="" data-ic="orders">Orders</button>
       <button type="button" data-go="report" data-ic="note">Report</button>
+      <button type="button" data-go="customers" data-ic="user">Customers</button>
       <button type="button" data-go="prices" data-ic="money">Prices</button>
       <button type="button" data-go="appearance" data-ic="palette">Appearance</button>
     </nav>
@@ -70,6 +71,8 @@
 
     <section id="v-report" class="view" hidden></section>
 
+    <section id="v-customers" class="view" hidden></section>
+
     <section id="v-prices" class="view" hidden></section>
 
     <section id="v-appearance" class="view" hidden></section>
@@ -90,22 +93,16 @@
       </div>
       <div id="suggest"></div>
       <h3 data-ic="wrench">Job</h3>
-      <div class="grid four">
+      <div class="grid">
         <label><span>Service type</span><select id="service" class="field"><option>Photo Printing</option><option>Photo Restoration</option><option>Print + Restoration</option></select></label>
-        <label><span>Photo size (inches)</span><select id="size" class="field"></select></label>
-        <label><span>Copies of each</span><input id="qty" class="field" type="number" min="1" max="999" step="1" inputmode="numeric"></label>
         <label><span id="costl">Cost</span><input id="cost" class="field" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></label>
       </div>
-      <div class="grid three">
-        <label id="paperwrap"><span>Printed on</span><select id="paper" class="field"><option value="photo">Photo paper</option><option value="canvas">Archival canvas</option></select></label>
-        <label id="restorewrap"><span>Restoration time, each photo</span><select id="restore" class="field"></select></label>
-        <label><span>Scanning</span><select id="scan" class="field"><option value="">No scanning</option><option value="yes">Scan each original</option></select></label>
+      <div id="jobs">
+        <div class="lines" id="sec-prints"><h4>Printing sizes</h4><div id="l-prints"></div><button type="button" class="btn" data-add="prints" data-ic="plus">Add print size</button></div>
+        <div class="lines" id="sec-scans"><h4>Scanning sizes</h4><div id="l-scans"></div><button type="button" class="btn" data-add="scans" data-ic="plus">Add scan size</button></div>
+        <div class="lines" id="sec-restores"><h4>Restoration</h4><div id="l-restores"></div><button type="button" class="btn" data-add="restores" data-ic="plus">Add restoration</button></div>
       </div>
       <p class="hint" id="pricehint"></p>
-      <div class="grid" id="custom" hidden>
-        <label><span>Width (inches)</span><input id="cw" class="field" type="number" min="0.1" step="0.1"></label>
-        <label><span>Height (inches)</span><input id="ch" class="field" type="number" min="0.1" step="0.1"></label>
-      </div>
       <div class="grid three">
         <label><span>Status</span><select id="status" class="field"></select></label>
         <label><span>Order date</span><input id="received" class="field" type="date"></label>
@@ -131,7 +128,7 @@
       </div>
       <h3 data-ic="image">Photos and artwork</h3>
       <div id="dz"></div>
-      <p class="hint">Press Ctrl+V to paste a copied picture. Each photo can have its own size and number of copies.</p>
+      <p class="hint">Press Ctrl+V to paste a copied picture.</p>
       <h3 data-ic="note">Notes</h3>
       <textarea id="notes" class="field" rows="4" maxlength="5000" placeholder="Restoration details, glossy or matte, framing, customer requests" aria-label="Data and notes"></textarea>
     </div>

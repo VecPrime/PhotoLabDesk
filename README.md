@@ -28,11 +28,14 @@
 ### 🔢 Orders that number themselves
 `2027-001`, `2027-002` and on, listed in strict order. Numbers are never reused.
 
+### ➕ Many sizes on one order
+Press **+** for another print size, scan size or restoration. 4×6, 8×10 and 11×14 all go on one job sheet, each with its own count and price.
+
 ### 🖼️ Up to 15 photos per order
-Drop, paste or pick them, each with its own size and number of copies.
+Drop, paste or pick them.
 
 ### 💵 Prices and due dates
-Photo paper, canvas, scanning and restoration are priced for you, and late jobs turn red.
+Photo paper, canvas, scanning and restoration are priced for you. Change a rate, or set your own price for any size under **Prices**. Saved orders keep what they were quoted, and late jobs turn red.
 
 ### 📁 A folder for every order
 One click opens the order's photos with tidy file names, ready to print or hand over.
@@ -53,7 +56,10 @@ Type a name or number and the rest fills in, with past orders listed.
 Consultant, photos sent to frame, frame and frame number, matting colour and size, glazing and finished size. Take a deposit and the balance due works itself out.
 
 ### 🗓️ Monthly report
-**Report** lists every uncollected order for a month with the customer, contact, order date, consultant, finished size and balance due, with the job count and total owed. Print it, save a PDF or export a CSV.
+**Report → All jobs** lists every order taken in a month with its status, total and balance. **Outstanding** shows only what has not been collected. Print either, save a PDF or export a CSV.
+
+### 📇 Customer database
+**Customers** keeps every name and number, with order count, total spent and last order. Search, add, edit, start a new order or export the list.
 
 ### 📋 Status at a glance
 Received → In Progress → Ready for Pickup → Given/Completed, moved on with one click.
