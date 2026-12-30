@@ -40,6 +40,9 @@ One click opens the order's photos with tidy file names, ready to print or hand 
 </td>
 <td width="50%" valign="top">
 
+### 🧾 A summary for every order
+Printing, scanning and restoration itemised, with discount and VAT. Copy it, send it, or print a quote or workshop ticket.
+
 ### 💬 WhatsApp, written for you
 Send a quote with its price breakdown, or tell the customer the order is ready.
 

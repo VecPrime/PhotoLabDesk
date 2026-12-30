@@ -74,8 +74,9 @@
 </div>
 
 <div id="form" class="overlay" hidden>
-  <form id="f" class="sheet" role="dialog" aria-modal="true" aria-labelledby="ftitle" novalidate>
+  <form id="f" class="sheet wide" role="dialog" aria-modal="true" aria-labelledby="ftitle" novalidate>
     <header><div><h2 id="ftitle">New order</h2><p id="fnum" class="muted"></p></div><button type="button" class="btn square" id="fclose" aria-label="Close" data-ic="x"></button></header>
+    <div class="split">
     <div class="body">
       <h3 data-ic="user">Customer</h3>
       <div class="grid three">
@@ -113,6 +114,20 @@
       <h3 data-ic="note">Notes</h3>
       <textarea id="notes" class="field" rows="4" maxlength="5000" placeholder="Restoration details, glossy or matte, framing, customer requests" aria-label="Data and notes"></textarea>
     </div>
+    <aside class="summary" aria-label="Summary">
+      <h3>Summary</h3>
+      <div id="sumlines"></div>
+      <div class="ln"><span>Subtotal</span><span id="sumsub"></span></div>
+      <div class="ln muted"><label>Discount % <input id="discountPct" class="field" type="number" min="0" max="100" step="0.5" placeholder="0"></label><span id="sumdisc"></span></div>
+      <div class="ln muted"><label>VAT % <input id="taxPct" class="field" type="number" min="0" max="100" step="0.1" placeholder="0"></label><span id="sumtax"></span></div>
+      <input type="hidden" id="vatMode">
+      <div class="seg" id="vatseg"><span class="thumbpill"></span><button type="button" data-vat="add">VAT added</button><button type="button" data-vat="included">VAT included</button></div>
+      <div class="ln grand"><span>Grand total</span><b id="sumtotal"></b></div>
+      <p class="muted" id="sumnote"></p>
+      <label class="check"><input type="checkbox" id="itemised"> Show item prices to customer</label>
+      <div class="acts" id="sumacts"></div>
+    </aside>
+    </div>
     <footer><p class="err" id="ferr" role="alert"></p><button type="button" class="btn" id="cancel">Cancel</button><button class="btn primary" id="save">Save order</button></footer>
   </form>
 </div>
@@ -124,6 +139,7 @@
   </div>
 </div>
 
+<div id="print"></div>
 <div id="toast" class="glass" role="status" aria-live="polite"></div>
 <script src="icons.js"></script>
 <script src="app.js"></script>
